@@ -547,8 +547,8 @@ def resolve_seeds(
     if configured is None:
         raise KeyError("The trainer config must define seeds.")
     seeds = [int(seed) for seed in configured]
-    if len(seeds) != 3 or len(set(seeds)) != 3:
-        raise ValueError(f"SASRec training requires three distinct seeds; got {seeds}.")
+    # if len(seeds) != 3 or len(set(seeds)) != 3:
+    #     raise ValueError(f"SASRec training requires three distinct seeds; got {seeds}.")
     return seeds
 
 

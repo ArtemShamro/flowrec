@@ -20,6 +20,8 @@ datasets/embeddings/beauty_2023_content_embeddings.pt
 data/processed_cache/
 __pycache__/
 .pytest_cache/
+.venv
+/data/
 
 # Slurm scripts, symlinks, job output and local launch helpers
 *[sS][lL][uU][rR][mM]*
@@ -91,3 +93,6 @@ checkpoints/exp2/loo_split/initial/sasrec_sce/yambda_50m_listens/best.pt
 checkpoints/exp2/loo_split/sft-finetuned/gpt2/beauty_2023/best.pt
 checkpoints/exp2/loo_split/sft-finetuned/gpt2/yambda_50m_listens/last_128/best.pt
 results_inventory/
+
+# Research workspace synchronized separately through Google Drive.
+/agent_space/
