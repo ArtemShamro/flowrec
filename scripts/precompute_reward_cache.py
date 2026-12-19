@@ -33,6 +33,7 @@ import run_tiger as tiger_runner
 from flowrec.data.datasets import SequenceDataset
 from flowrec.ft_methods.gflow.config import GFLOW_REWARD_EPSILON
 from flowrec.rewards.interaction import PositiveRewardModel
+from flowrec.rewards.novelty import NoveltyRewardModel
 from flowrec.rewards.sasrec import SASRecRewardModel
 from flowrec.rewards.similarity import SimilarityRewardModel
 from flowrec.rewards.svd import SVDRewardModel
@@ -345,6 +346,18 @@ def compute_component_rewards(
         if valid.any():
             rewards[valid, rows[valid]] = float(model.cfg.positive_reward)
         return rewards.clamp_min(float(model.cfg.reward_epsilon))
+
+    if isinstance(model, NoveltyRewardModel):
+        # Novelty is a fixed catalog-level table.  Gather it by semantic row
+        # directly instead of materializing a candidate trajectory batch.
+        rows = semantic_row_to_item_id.to(device).long()
+        valid = rows.ge(0) & rows.lt(model.item_rewards.numel())
+        safe = rows.clamp_min(0).clamp_max(model.item_rewards.numel() - 1)
+        table = model.item_rewards.to(device)[safe]
+        table = table.masked_fill(~valid, float(model.cfg.reward_epsilon))
+        return table.unsqueeze(0).expand(bsz, -1).clone().clamp_min(
+            float(model.cfg.reward_epsilon)
+        )
 
     if isinstance(model, SASRecRewardModel):
         model.sasrec_model.eval()

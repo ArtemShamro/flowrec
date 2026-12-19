@@ -994,6 +994,17 @@ def build_reward_model(
             item_id_by_semantic_row=mapping,
         )
 
+    if name in {"novelty", "novel", "minus_popularity", "negative_popularity"}:
+        from flowrec.rewards.novelty import NoveltyRewardConfig, NoveltyRewardModel
+
+        return NoveltyRewardModel(
+            data.train_item_counts_by_raw_id,
+            data.item2id,
+            int(data.item_vocab_size),
+            NoveltyRewardConfig(**reward_data),
+            item_id_by_semantic_row=mapping,
+        )
+
     if name in {"interaction", "interaction_log", "amazon_log", "amazonlog", "yambda_log"}:
         from flowrec.data.interaction_store import build_positive_history_store
         from flowrec.rewards.interaction import (
@@ -1037,7 +1048,7 @@ def build_reward_model(
 
     raise ValueError(
         f"Unknown method.reward_model={name!r}. "
-        "Expected rating, similarity, svd, sasrec, interaction, mix, or multiply."
+        "Expected rating, similarity, svd, sasrec, novelty, interaction, mix, or multiply."
     )
 
 
