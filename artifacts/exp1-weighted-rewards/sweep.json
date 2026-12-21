@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "description": "Declarative exp1 weighted-rewards sweep; run.py expands the Cartesian product at launch.",
+  "dataset": [
+    "beauty",
+    "instruments"
+  ],
+  "seed": [
+    42,
+    43,
+    44
+  ],
+  "objective": [
+    "db",
+    "prefix_ce",
+    "tb"
+  ],
+  "reward_weights": [
+    {
+      "sasrec": 0.0,
+      "novelty": 1.0
+    },
+    {
+      "sasrec": 0.25,
+      "novelty": 0.75
+    },
+    {
+      "sasrec": 0.5,
+      "novelty": 0.5
+    },
+    {
+      "sasrec": 0.75,
+      "novelty": 0.25
+    },
+    {
+      "sasrec": 1.0,
+      "novelty": 0.0
+    }
+  ]
+}

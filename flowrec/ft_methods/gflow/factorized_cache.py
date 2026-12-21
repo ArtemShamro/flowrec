@@ -41,7 +41,7 @@ from flowrec.rewards.sasrec import SASRecRewardConfig, transform_sasrec_scores
 
 FACTORS_FILENAME = "factors.pt"
 CACHE_KIND = "factorized"
-COMPOSITIONS = ("multiply", "mixed")
+COMPOSITIONS = ("multiply", "mixed", "weighted_sum")
 
 
 # --------------------------------------------------------------------------- #
@@ -388,6 +388,10 @@ class FactorizedRewardCache:
                 raise ValueError(f"indptr must have num_examples + 1 entries: {self.path}")
         elif name == "positive":
             pass
+        elif name == "novelty":
+            self._require("item_rewards")
+            if tuple(self.factors["item_rewards"].shape) != (self._num_items,):
+                raise ValueError(f"item_rewards must have num_catalog_items entries: {self.path}")
         else:
             raise ValueError(f"Unknown factorized component {name!r} in {self.path}")
 
@@ -563,6 +567,10 @@ class FactorizedRewardCache:
                 )
             return full.clamp_min(eps)
 
+        if name == "novelty":
+            table = self.factors["item_rewards"].to(device=device, dtype=torch.float32)
+            return table.unsqueeze(0).expand(idx.numel(), -1).clamp_min(eps)
+
         if name == "positive":
             positive = float(self.config.get("positive_reward", 1.0))
             negative = float(self.config.get("negative_reward", 1e-3))
@@ -687,8 +695,12 @@ class ComposedFactorizedRewardCache:
         return self._num_items
 
     def describe(self) -> dict[str, Any]:
-        terms = [f"{n}^{w:g}" if self.composition == "multiply" else f"{w:g}*rownorm({n})"
-                 for n, w in zip(self.names, self.weights)]
+        terms = [
+            f"{n}^{w:g}" if self.composition == "multiply" else
+            f"{w:g}*rownorm({n})" if self.composition == "mixed" else
+            f"{w:g}*{n}"
+            for n, w in zip(self.names, self.weights)
+        ]
         joiner = " * " if self.composition == "multiply" else " + "
         return {
             "kind": CACHE_KIND,
@@ -754,10 +766,15 @@ class ComposedFactorizedRewardCache:
                 term_full = full if weight == 1.0 else full.pow(weight)
                 combined_sel = term_sel if combined_sel is None else combined_sel * term_sel
                 combined_full = term_full if combined_full is None else combined_full * term_full
-            else:  # mixed: per-example max normalization, weighted sum
+            elif self.composition == "mixed":  # per-example max normalization, weighted sum
                 row_max = full.amax(dim=1, keepdim=True).clamp_min(eps)
                 term_sel = (sel / row_max).clamp_min(eps) * weight
                 term_full = (full / row_max).clamp_min(eps) * weight
+                combined_sel = term_sel if combined_sel is None else combined_sel + term_sel
+                combined_full = term_full if combined_full is None else combined_full + term_full
+            else:  # weighted_sum: raw component rewards, no normalization
+                term_sel = sel * weight
+                term_full = full * weight
                 combined_sel = term_sel if combined_sel is None else combined_sel + term_sel
                 combined_full = term_full if combined_full is None else combined_full + term_full
         assert combined_sel is not None and combined_full is not None

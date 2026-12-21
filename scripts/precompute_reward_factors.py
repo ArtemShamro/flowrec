@@ -65,6 +65,7 @@ from flowrec.ft_methods.gflow.factorized_cache import (  # noqa: E402
 )
 from flowrec.models.sasrec import SASRec  # noqa: E402
 from flowrec.rewards.interaction import InteractionRewardModel, PositiveRewardModel  # noqa: E402
+from flowrec.rewards.novelty import NoveltyRewardModel  # noqa: E402
 from flowrec.rewards.sasrec import SASRecRewardModel  # noqa: E402
 from flowrec.rewards.similarity import SimilarityRewardModel  # noqa: E402
 from flowrec.trajectories.semantic import SemanticTrajectoryBatch  # noqa: E402
@@ -396,6 +397,14 @@ def _build_factors(args, prepared_data, spool):
     elif isinstance(rmodel, PositiveRewardModel):
         component["name"] = "positive"
         component["config"] = asdict(rmodel.cfg)
+    elif isinstance(rmodel, NoveltyRewardModel):
+        component["name"] = "novelty"
+        component["config"] = asdict(rmodel.cfg)
+        rows = semantic_row_to_item_id.detach().cpu().long()
+        table = rmodel.item_rewards.detach().cpu().float()
+        valid = rows.ge(0) & rows.lt(table.numel())
+        safe = rows.clamp_min(0).clamp_max(table.numel() - 1)
+        factors["item_rewards"] = table[safe].masked_fill(~valid, float(reward_epsilon))
     else:
         raise NotImplementedError(
             f"Reward model {type(rmodel).__name__} has no factorized form; "

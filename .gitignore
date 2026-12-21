@@ -1,6 +1,5 @@
 .DS_Store
 artifacts/item_embeddings/beauty_content_embeddings.pt
-artifacts/
 data/raw/All_Beauty.jsonl.gz
 data/raw
 examples/flowrec
@@ -96,3 +95,13 @@ results_inventory/
 
 # Research workspace synchronized separately through Google Drive.
 /agent_space/
+agent_docs/
+
+# Keep experiment definitions and launch scripts in artifacts versioned.
+# The generated run and log directories remain local at every nesting level.
+!artifacts/
+!artifacts/**/*.slurm
+**/runs/
+**/logs/
+
+mlflow*
