@@ -5,8 +5,9 @@ from pathlib import Path
 
 PACKAGE = Path(__file__).resolve().parent
 ROOT = PACKAGE.parents[1]
+SERIES_NAME = 'first_series_single_seed'
 WEIGHTS = [(x, 1.0 - x) for x in (0.0, 0.25, 0.5, 0.75, 1.0)]
-SEEDS = (42, 43, 44)
+SEEDS = (42,)
 OBJECTIVES = ('db', 'prefix_ce', 'tb')
 DATASETS = (('beauty', 2014), ('instruments', 2018))
 MONITOR = 'val/sft/ndcg@5'
@@ -63,7 +64,7 @@ def build_template(dataset, year, protocol):
         test_generation_num_return_sequences=int(schedule['eval_num_beams']),
         test_generation_topk=[int(k) for k in schedule['test_ks']])
     config['task01'] = dict(
-        dataset=dataset, source_config=source,
+        dataset=dataset, series_name=SERIES_NAME, source_config=source,
         source_protocol='configs/exp2-tuned-params/finetune_base_matched.json',
         weights=[0.0, 0.0],
         schedule=dict(schedule, monitor=MONITOR, monitor_mode=MONITOR_MODE,
@@ -87,6 +88,7 @@ def build():
         templates[dataset] = build_template(dataset, year, protocol)
     sweep = dict(
         version=1,
+        series_name=SERIES_NAME,
         description='Declarative exp1 weighted-rewards sweep; run.py expands the Cartesian product at launch.',
         dataset=[dataset for dataset, _ in DATASETS],
         seed=list(SEEDS),

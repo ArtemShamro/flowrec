@@ -7,6 +7,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -22,6 +23,47 @@ def read(path):
 
 def write(path, value):
     Path(path).write_text(json.dumps(value, indent=2, default=str) + '\n')
+
+
+def validate_series_name(value):
+    """Validate the filesystem-safe namespace used for one sweep series."""
+    series = str(value).strip()
+    if not series or series in {'.', '..'} or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', series):
+        raise ValueError(
+            'series_name must be a non-empty filesystem-safe name containing only '
+            'letters, digits, dot, underscore, or hyphen'
+        )
+    return series
+
+
+def sweep_series_name(spec):
+    """Return the immutable output namespace declared by sweep.json."""
+    if isinstance(spec, dict):
+        return validate_series_name(spec.get('series_name', PACKAGE.name))
+    return PACKAGE.name
+
+
+def snapshot_sweep(series_name):
+    """Persist the exact sweep used by a series, rejecting accidental reuse."""
+    series_dir = PACKAGE / 'runs' / series_name
+    series_dir.mkdir(parents=True, exist_ok=True)
+    source = PACKAGE / 'sweep.json'
+    target = series_dir / f'sweep_{series_name}.json'
+    source_bytes = source.read_bytes()
+    if target.exists():
+        if target.read_bytes() != source_bytes:
+            raise ValueError(
+                f'Series {series_name!r} already has a different sweep snapshot at {target}. '
+                'Choose a new series_name for a different sweep.'
+            )
+        return target
+    temporary = series_dir / f'.{target.name}.{os.getpid()}.tmp'
+    try:
+        temporary.write_bytes(source_bytes)
+        os.replace(temporary, target)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return target
 
 
 def cleanup_owned_reward_cache(cache, run_dir):
@@ -82,6 +124,7 @@ def expand_sweep_spec(spec):
         return spec
     if not isinstance(spec, dict):
         raise ValueError('sweep.json must contain a compact object or an expanded list')
+    series_name = sweep_series_name(spec)
 
     datasets = spec.get('dataset', spec.get('datasets'))
     if isinstance(datasets, str):
@@ -116,7 +159,8 @@ def expand_sweep_spec(spec):
                               f'_{objective}_seed{int(seed)}')
                     rows.append(dict(index=len(rows), run_id=run_id,
                                      dataset=str(dataset), weights=weights,
-                                     objective=str(objective), seed=int(seed)))
+                                     objective=str(objective), seed=int(seed),
+                                     series_name=series_name))
     return rows
 
 
@@ -130,7 +174,8 @@ def load_run(index):
     rows = expand_sweep_spec(read(PACKAGE / 'sweep.json'))
     if index < 0 or index >= len(rows):
         raise IndexError(f'index must be in [0, {len(rows) - 1}]')
-    entry = rows[index]
+    entry = copy.deepcopy(rows[index])
+    entry.setdefault('series_name', sweep_series_name(read(PACKAGE / 'sweep.json')))
     if entry.get('index') != index:
         raise ValueError('sweep.json indices must be contiguous and match array indices')
     try:
@@ -141,7 +186,7 @@ def load_run(index):
     components = []
     if relevance > 0:
         components.append(dict(name='sasrec', weight=relevance, normalize='none',
-            reward=dict(transform='sigmoid', temperature=1.0, score_shift=0.0,
+            reward=dict(transform='minmax_batch', temperature=1.0, score_shift=0.0,
                         reward_scale=1.0, reward_epsilon=1e-6)))
     if novelty > 0:
         components.append(dict(name='novelty', weight=novelty, normalize='none',
@@ -149,6 +194,7 @@ def load_run(index):
     config['method']['reward']['components'] = components
     config['task01']['weights'] = [relevance, novelty]
     config['task01']['objective'] = str(entry['objective'])
+    config['task01']['series_name'] = entry['series_name']
     config['seed'] = int(entry['seed'])
     config['experiment_name'] = entry['run_id']
     return entry, resolve_config(config)
@@ -177,8 +223,8 @@ def preflight(config):
     for component in components:
         cfg = component['reward']
         if component['name'] == 'sasrec':
-            if cfg.get('transform') != 'sigmoid':
-                raise ValueError('SASRec relevance must use the approved sigmoid transform')
+            if cfg.get('transform') != 'minmax_batch':
+                raise ValueError('SASRec relevance must use the approved batch min-max transform')
             if (float(cfg.get('temperature', 1.0)) != 1.0
                     or float(cfg.get('score_shift', 0.0)) != 0.0
                     or float(cfg.get('reward_scale', 1.0)) != 1.0):
@@ -482,6 +528,7 @@ def main():
     if device.type == 'cuda' and not torch.cuda.is_available():
         raise SystemExit('CUDA requested but unavailable; no silent CPU fallback')
     if args.mode == 'validate':
+        snapshot_sweep(entry['series_name'])
         dm, model, teacher, checks = data_and_model(config, config_path, device)
         print(json.dumps(dict(data=dm.summary(), train_examples=len(dm.train_dataset),
             catalog_items=int(model.item_semantic_ids.shape[0]), weights_loaded=True,
@@ -490,7 +537,8 @@ def main():
     tag = args.tag or time.strftime('%Y%m%d-%H%M%S') + f'-{os.getpid()}'
     if Path(tag).name != tag or tag in ('.', '..'):
         parser.error('tag must be a simple directory name')
-    run_dir = PACKAGE / 'runs' / entry['run_id'] / tag
+    snapshot_sweep(entry['series_name'])
+    run_dir = PACKAGE / 'runs' / entry['series_name'] / entry['run_id'] / tag
     run_dir.mkdir(parents=True, exist_ok=False)
     resolved_path = run_dir / 'input_config.json'
     write(resolved_path, config)

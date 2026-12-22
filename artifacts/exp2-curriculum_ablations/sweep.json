@@ -1,5 +1,6 @@
 {
   "version": 1,
+  "series_name": "exp2-curriculum_ablations",
   "description": "Declarative exp2 curriculum-ablation sweep; run.py expands the Cartesian product at launch.",
   "dataset": [
     "beauty"

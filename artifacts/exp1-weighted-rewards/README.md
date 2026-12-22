@@ -1,7 +1,7 @@
 # EXP1 — weighted-rewards TIGER fine-tuning
 
-Ninety independent TIGER fine-tuning runs: Beauty and Instruments × five fixed
-relevance/novelty weights × three objectives × three seeds (42, 43, 44). The package reuses the existing TIGER
+Thirty independent TIGER fine-tuning runs: Beauty and Instruments × five fixed
+relevance/novelty weights × three objectives × one seed (42). The package reuses the existing TIGER
 model, reward components, GFlow trainer, reward-cache builder, and evaluation
 helpers; it does not modify `flowrec/`.
 
@@ -12,24 +12,32 @@ reward-weight combinations, objectives, and seeds; `run.py` expands their
 Cartesian product into one deterministic SLURM array entry per combination.
 `rel` is the weight of the SASRec reward, `nov` the weight of novelty.
 
+Each sweep declares a filesystem-safe `series_name`. This namespace isolates
+repeated launches: run artifacts are stored under
+`runs/<series_name>/<run_id>/<tag>/`, and the exact sweep is copied to
+`runs/<series_name>/sweep_<series_name>.json`. Use a new `series_name` for a
+different sweep definition; reusing a name with changed sweep contents is
+rejected.
+
 | Parameter | Values |
 | --- | --- |
 | Dataset | `beauty`, `instruments` |
 | SASRec weight | `0.00`, `0.25`, `0.50`, `0.75`, `1.00` |
 | Novelty weight | `1.00`, `0.75`, `0.50`, `0.25`, `0.00` |
 | Objective | `db`, `prefix_ce`, `tb` |
-| Seed | `42`, `43`, `44` |
+| Seed | `42` |
 
 The run ID encodes the dataset, exact reward weights, objective, and seed, for
-example `beauty_rel0.5_nov0.5_prefix_ce_seed43`.
+example `beauty_rel0.5_nov0.5_prefix_ce_seed42`.
 
 ## Approved protocol
 
-- Reward: `R = w_rel * sigmoid(SASRec score) + w_nov * R_novelty`,
+- Reward: `R = w_rel * minmax_batch(SASRec score) + w_nov * R_novelty`,
+  where SASRec min-max is computed per history over the full item catalog,
   followed by the GFlow positive floor `1e-6`. Components use `normalize: none`
   and equal mixture weights per run; no batch normalization, no product of
   rewards, no log-reward sum.
-- SASRec transform: `sigmoid`, temperature 1.0, score shift 0.0, reward scale
+- SASRec transform: batch-wise `minmax_batch`, temperature 1.0, score shift 0.0, reward scale
   1.0, reward epsilon 1e-6. The teacher is frozen and is also used by the
   fixed SASRec curriculum sampler.
 - Novelty: smoothed training-catalog popularity with `delta: 1.0`,
@@ -120,7 +128,7 @@ From `artifacts/exp1-weighted-rewards` with the project environment active:
 python run.py --index 2 --mode train --device cuda --tag local-test
 ```
 
-`run.py` writes to `runs/<run_id>/<tag>/`. The tag must be unique; an existing
+`run.py` writes to `runs/<series_name>/<run_id>/<tag>/`. The tag must be unique; an existing
 directory is rejected rather than overwritten. `--mode train` builds the
 per-run reward cache, calibrates the GFlow weight once at the init checkpoint,
 fine-tunes while saving the best validation checkpoint, reloads that checkpoint,
@@ -140,7 +148,13 @@ directory, so it can be submitted from the repository root:
 sbatch artifacts/exp1-weighted-rewards/run_array.slurm
 ```
 
-`run_array.slurm` defaults to indices 0–89, one V100-class GPU, 8 CPUs, 32 GB,
+The `logs/<series_name>/` directory must exist before submission:
+
+```bash
+mkdir -p artifacts/exp1-weighted-rewards/logs/first_series_single_seed
+```
+
+`run_array.slurm` defaults to indices 0–29, one V100-class GPU, 8 CPUs, 32 GB,
 and 8 hours. The 8-hour limit leaves room for reward-cache construction and
 validation around the approximately five-hour training estimate.
 Override resources and concurrency on the command line; `%2` limits concurrent
@@ -148,14 +162,17 @@ array elements:
 
 ```bash
 sbatch --array=0-5%2 run_array.slurm
-sbatch --array=0-89%3 --mem=48G --time=10:00:00 run_array.slurm
+sbatch --array=0-29%3 --mem=48G --time=10:00:00 run_array.slurm
 sbatch --array=7 run_array.slurm
 ```
 
 The launcher runs preflight before training, creates a unique tag from the job
 and array IDs, sets the working directory, and propagates a non-zero Python
-exit code. SLURM logs are `logs/exp1_<job>_<array>.out` and `.err`; each
-array element has a separate log path including both IDs.
+exit code. SLURM logs are `logs/<series_name>/<job>_<array>.out` and `.err`; each
+array element has a separate log path under `logs/<series_name>/` including
+both IDs. If `series_name` is changed in `sweep.json`, update the matching
+SLURM output/error paths in `run_array.slurm` and `run_smoke.slurm` before
+submission.
 
 The job body itself contains no `sbatch` call; the user controls submissions
 and resources. The agent does not submit jobs.
@@ -167,7 +184,7 @@ and resources. The agent does not submit jobs.
 (`task01.probe_example_index = 0`) with the run's actual mixed reward:
 1000 steps, evaluation every 100 steps, score/train chunks of 32, and the
 selected DB objective, using the init checkpoint. PrefixCE is not supported by
-the standalone probe script. Outputs go to `runs/<run_id>/<tag>/probe/`.
+the standalone probe script. Outputs go to `runs/<series_name>/<run_id>/<tag>/probe/`.
 
 The run also writes `probe_selection.json` with the selected train split,
 example index, user, exact history item IDs and semantic IDs, target, catalog
@@ -184,7 +201,7 @@ configuration:
 
 ```bash
 python run.py --index 2 --mode probe --device cuda \
-    --tag probe-from-cache --cache-path runs/beauty_rel0.5_nov0.5_db_seed42/<train-tag>/reward_cache
+    --tag probe-from-cache --cache-path runs/<series_name>/<run_id>/<probe-tag>/reward_cache
 ```
 
 The probe is a standalone one-example fitting diagnostic, not an evaluation of

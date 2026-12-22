@@ -7,8 +7,8 @@
 #SBATCH --gpus=1
 #SBATCH --constraint="type_a|type_b|type_c"
 #SBATCH --time=07:00:00
-#SBATCH --output=artifacts/exp2-curriculum_ablations/logs/exp2_%A_%a.out
-#SBATCH --error=artifacts/exp2-curriculum_ablations/logs/exp2_%A_%a.err
+#SBATCH --output=artifacts/exp2-curriculum_ablations/logs/exp2-curriculum_ablations/%A_%a.out
+#SBATCH --error=artifacts/exp2-curriculum_ablations/logs/exp2-curriculum_ablations/%A_%a.err
 
 # Submit from the repository root:
 #   sbatch artifacts/exp2-curriculum_ablations/run_array.slurm

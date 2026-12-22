@@ -16,6 +16,8 @@ fi
 
 status=0
 count="$(PYTHONPATH="$PACKAGE_DIR:$REPO_ROOT" "$PYTHON" -c 'import json, run; print(len(run.expand_sweep_spec(json.load(open("sweep.json")))))')"
+series_name="$(PYTHONPATH="$PACKAGE_DIR:$REPO_ROOT" "$PYTHON" -c 'import json, run; print(run.sweep_series_name(json.load(open("sweep.json"))))')"
+mkdir -p "$PACKAGE_DIR/logs/$series_name"
 for ((index = 0; index < count; index++)); do
     echo "=== sweep index ${index} ==="
     if ! "$PYTHON" "$PACKAGE_DIR/run.py" --index "$index" --mode preflight; then

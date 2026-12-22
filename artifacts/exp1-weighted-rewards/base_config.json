@@ -11,9 +11,7 @@
     "tb"
   ],
   "seeds": [
-    42,
-    43,
-    44
+    42
   ],
   "templates": {
     "beauty": {
@@ -137,6 +135,7 @@
       "scheduler": null,
       "task01": {
         "dataset": "beauty",
+        "series_name": "first_series_single_seed",
         "source_config": "configs/exp2-tuned-params/tiger_beauty_sft.json",
         "source_protocol": "configs/exp2-tuned-params/finetune_base_matched.json",
         "weights": [
@@ -187,9 +186,7 @@
         },
         "objective": "db",
         "seeds": [
-          42,
-          43,
-          44
+          42
         ],
         "objectives": [
           "db",
@@ -336,6 +333,7 @@
       "scheduler": null,
       "task01": {
         "dataset": "instruments",
+        "series_name": "first_series_single_seed",
         "source_config": "configs/exp2-tuned-params/tiger_instruments_sft.json",
         "source_protocol": "configs/exp2-tuned-params/finetune_base_matched.json",
         "weights": [
@@ -386,9 +384,7 @@
         },
         "objective": "db",
         "seeds": [
-          42,
-          43,
-          44
+          42
         ],
         "objectives": [
           "db",

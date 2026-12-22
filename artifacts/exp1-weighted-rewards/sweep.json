@@ -1,14 +1,13 @@
 {
   "version": 1,
+  "series_name": "02-minmax-norm",
   "description": "Declarative exp1 weighted-rewards sweep; run.py expands the Cartesian product at launch.",
   "dataset": [
     "beauty",
     "instruments"
   ],
   "seed": [
-    42,
-    43,
-    44
+    42
   ],
   "objective": [
     "db",

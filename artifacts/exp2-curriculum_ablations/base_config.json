@@ -145,6 +145,7 @@
       "scheduler": null,
       "task01": {
         "dataset": "beauty",
+        "series_name": "exp2-curriculum_ablations",
         "source_config": "configs/exp2-tuned-params/tiger_beauty_sft.json",
         "source_protocol": "configs/exp2-tuned-params/finetune_base_matched.json",
         "weights": [

@@ -12,6 +12,13 @@ reward-weight combinations, objectives, and seeds; `run.py` expands their
 Cartesian product into one deterministic SLURM array entry per combination.
 `rel` is the weight of the SASRec reward, `nov` the weight of novelty.
 
+Each sweep declares a filesystem-safe `series_name`. This namespace isolates
+repeated launches: run artifacts are stored under
+`runs/<series_name>/<run_id>/<tag>/`, and the exact sweep is copied to
+`runs/<series_name>/sweep_<series_name>.json`. Use a new `series_name` for a
+different sweep definition; reusing a name with changed sweep contents is
+rejected.
+
 | Parameter | Values |
 | --- | --- |
 | Dataset | `beauty` |
@@ -126,7 +133,7 @@ From `artifacts/exp2-curriculum_ablations` with the project environment active:
 python run.py --index 2 --mode train --device cuda --tag local-test
 ```
 
-`run.py` writes to `runs/<run_id>/<tag>/`. The tag must be unique; an existing
+`run.py` writes to `runs/<series_name>/<run_id>/<tag>/`. The tag must be unique; an existing
 directory is rejected rather than overwritten. `--mode train` builds the
 per-run reward cache, calibrates the GFlow weight once at the init checkpoint,
 fine-tunes while saving the best validation checkpoint, reloads that checkpoint,
@@ -146,6 +153,12 @@ directory, so it can be submitted from the repository root:
 sbatch artifacts/exp2-curriculum_ablations/run_array.slurm
 ```
 
+The `logs/<series_name>/` directory must exist before submission:
+
+```bash
+mkdir -p artifacts/exp2-curriculum_ablations/logs/exp2-curriculum_ablations
+```
+
 `run_array.slurm` defaults to indices 0–39, one V100-class GPU, 8 CPUs, 32 GB,
 and 8 hours. The 8-hour limit leaves room for reward-cache construction and
 validation around the approximately five-hour training estimate.
@@ -160,8 +173,11 @@ sbatch --array=7 run_array.slurm
 
 The launcher runs preflight before training, creates a unique tag from the job
 and array IDs, sets the working directory, and propagates a non-zero Python
-exit code. SLURM logs are `logs/exp2_<job>_<array>.out` and `.err`; each
-array element has a separate log path including both IDs.
+exit code. SLURM logs are `logs/<series_name>/<job>_<array>.out` and `.err`; each
+array element has a separate log path under `logs/<series_name>/` including
+both IDs. If `series_name` is changed in `sweep.json`, update the matching
+SLURM output/error paths in `run_array.slurm` and `run_smoke.slurm` before
+submission.
 
 The job body itself contains no `sbatch` call; the user controls submissions
 and resources. The agent does not submit jobs.
@@ -173,7 +189,7 @@ and resources. The agent does not submit jobs.
 (`task01.probe_example_index = 0`) with the run's actual mixed reward:
 1000 steps, evaluation every 100 steps, score/train chunks of 32, and the
 selected DB objective, using the init checkpoint. PrefixCE is not supported by
-the standalone probe script. Outputs go to `runs/<run_id>/<tag>/probe/`.
+the standalone probe script. Outputs go to `runs/<series_name>/<run_id>/<tag>/probe/`.
 
 The run also writes `probe_selection.json` with the selected train split,
 example index, user, exact history item IDs and semantic IDs, target, catalog
@@ -191,7 +207,7 @@ configuration:
 ```bash
 python run.py --index 2 --mode probe --device cuda \
     --tag probe-from-cache \
-    --cache-path runs/beauty_rel0.5_nov0.5_db_sasrec_curriculum_k10_p1_seed42/<probe-tag>/reward_cache
+    --cache-path runs/<series_name>/<run_id>/<probe-tag>/reward_cache
 ```
 
 The probe is a standalone one-example fitting diagnostic, not an evaluation of

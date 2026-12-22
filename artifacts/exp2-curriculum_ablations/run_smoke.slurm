@@ -9,8 +9,8 @@
 #SBATCH --time=00:10:00
 #SBATCH --mail-user=adshamro@edu.hse.ru
 #SBATCH --mail-type=END,FAIL
-#SBATCH --output=artifacts/exp2-curriculum_ablations/logs/exp2_smoke_%j.out
-#SBATCH --error=artifacts/exp2-curriculum_ablations/logs/exp2_smoke_%j.err
+#SBATCH --output=artifacts/exp2-curriculum_ablations/logs/exp2-curriculum_ablations/smoke_%j.out
+#SBATCH --error=artifacts/exp2-curriculum_ablations/logs/exp2-curriculum_ablations/smoke_%j.err
 
 # Submit from the repository root:
 #   sbatch artifacts/exp2-curriculum_ablations/run_smoke.slurm

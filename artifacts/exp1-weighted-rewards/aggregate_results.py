@@ -8,9 +8,9 @@ from pathlib import Path
 
 PACKAGE = Path(__file__).resolve().parent
 sys.path.insert(0, str(PACKAGE))
-from run import expand_sweep_spec  # noqa: E402
+from run import expand_sweep_spec, sweep_series_name  # noqa: E402
 CORE_FIELDS = [
-    "dataset", "relevance_weight", "novelty_weight", "seed", "run_id", "tag", "kind",
+    "dataset", "series_name", "relevance_weight", "novelty_weight", "seed", "run_id", "tag", "kind",
     "status", "best_epoch", "best_metric", "checkpoint", "gflow_weight",
 ]
 PROBE_FIELDS = (
@@ -29,10 +29,13 @@ def main():
     parser.add_argument("--completed-only", action="store_true")
     args = parser.parse_args()
 
+    sweep_spec = read(PACKAGE / "sweep.json")
+    series_name = sweep_series_name(sweep_spec)
     sweep = {entry["run_id"]: entry
-             for entry in expand_sweep_spec(read(PACKAGE / "sweep.json"))}
+             for entry in expand_sweep_spec(sweep_spec)}
     rows = []
-    for run_dir in sorted((PACKAGE / "runs").glob("*/*")):
+    runs_root = PACKAGE / "runs" / series_name
+    for run_dir in sorted(runs_root.glob("*/*")):
         if not run_dir.is_dir():
             continue
         run_id = run_dir.parent.name
@@ -43,6 +46,7 @@ def main():
             "relevance_weight": weights[0],
             "novelty_weight": weights[1],
             "seed": entry.get("seed"),
+            "series_name": series_name,
             "run_id": run_id,
             "tag": run_dir.name,
         }
