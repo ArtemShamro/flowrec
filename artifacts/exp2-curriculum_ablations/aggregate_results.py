@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+"""Aggregate per-run records after the array jobs have finished."""
+import argparse
+import csv
+import json
+import sys
+from pathlib import Path
+
+PACKAGE = Path(__file__).resolve().parent
+sys.path.insert(0, str(PACKAGE))
+from run import expand_sweep_spec  # noqa: E402
+CORE_FIELDS = [
+    "dataset", "relevance_weight", "novelty_weight", "seed", "run_id", "tag", "kind",
+    "objective", "sampler", "num_negatives", "reward_power",
+    "status", "best_epoch", "best_metric", "checkpoint", "gflow_weight",
+]
+PROBE_FIELDS = (
+    "step", "elapsed_sec", "kl_target_to_model", "tv_catalog_exact",
+    "model_catalog_mass", "model_outside_mass", "target_effective_items",
+)
+
+
+def read(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=Path, default=PACKAGE / "results_summary.csv")
+    parser.add_argument("--completed-only", action="store_true")
+    args = parser.parse_args()
+
+    sweep = {entry["run_id"]: entry
+             for entry in expand_sweep_spec(read(PACKAGE / "sweep.json"))}
+    rows = []
+    for run_dir in sorted((PACKAGE / "runs").glob("*/*")):
+        if not run_dir.is_dir():
+            continue
+        run_id = run_dir.parent.name
+        entry = sweep.get(run_id, {})
+        weights = entry.get("weights", [None, None])
+        row = {
+            "dataset": entry.get("dataset", run_id.split("_rel")[0]),
+            "relevance_weight": weights[0],
+            "novelty_weight": weights[1],
+            "seed": entry.get("seed"),
+            "run_id": run_id,
+            "tag": run_dir.name,
+            "objective": entry.get("objective"),
+            "sampler": entry.get("sampler"),
+            "num_negatives": entry.get("num_negatives"),
+            "reward_power": entry.get("reward_power"),
+        }
+        result_path = run_dir / "result.json"
+        probe_path = run_dir / "probe" / "summary.json"
+        has_result = result_path.is_file()
+        has_probe = probe_path.is_file()
+        if has_result:
+            result = read(result_path)
+            row.update(status=result.get("status"), best_epoch=result.get("best_epoch"),
+                best_metric=result.get("best_metric"), checkpoint=result.get("checkpoint"))
+            for split, metrics in result.get("metrics", {}).items():
+                for key, value in metrics.items():
+                    row[f"{split}/{key}"] = value
+        if has_probe:
+            summary = read(probe_path)
+            for phase in ("initial", "final"):
+                for key in PROBE_FIELDS:
+                    if key in summary.get(phase, {}):
+                        row[f"probe_{phase}/{key}"] = summary[phase][key]
+        calibration_path = run_dir / "calibration.json"
+        if calibration_path.is_file():
+            row["gflow_weight"] = read(calibration_path).get("fixed_gflow_weight")
+        row["kind"] = "+".join(part for part, present in
+            (("train", has_result), ("probe", has_probe)) if present) or "incomplete"
+        if not has_result and "status" not in row:
+            row["status"] = "incomplete"
+        if args.completed_only and row["kind"] == "incomplete":
+            continue
+        rows.append(row)
+
+    if not rows:
+        print("No run directories found under", PACKAGE / "runs")
+        return
+    fields = CORE_FIELDS + sorted({key for row in rows for key in row} - set(CORE_FIELDS))
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    with args.output.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fields)
+        writer.writeheader()
+        writer.writerows(rows)
+    print(f"Wrote {len(rows)} rows to {args.output}")
+
+
+if __name__ == "__main__":
+    main()

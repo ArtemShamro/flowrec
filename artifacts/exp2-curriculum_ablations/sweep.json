@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "description": "Declarative exp2 curriculum-ablation sweep; run.py expands the Cartesian product at launch.",
+  "dataset": [
+    "beauty"
+  ],
+  "seed": [
+    42
+  ],
+  "objective": [
+    "tb",
+    "db"
+  ],
+  "sampler": [
+    "sasrec_curriculum",
+    "random"
+  ],
+  "num_negatives": [
+    10,
+    50
+  ],
+  "reward_power": [
+    1.0
+  ],
+  "reward_weights": [
+    {
+      "sasrec": 0.0,
+      "novelty": 1.0
+    },
+    {
+      "sasrec": 0.25,
+      "novelty": 0.75
+    },
+    {
+      "sasrec": 0.5,
+      "novelty": 0.5
+    },
+    {
+      "sasrec": 0.75,
+      "novelty": 0.25
+    },
+    {
+      "sasrec": 1.0,
+      "novelty": 0.0
+    }
+  ]
+}
