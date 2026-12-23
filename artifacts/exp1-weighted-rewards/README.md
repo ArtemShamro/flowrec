@@ -51,9 +51,9 @@ objective, and seed, for example
 - Objective: PrefixCE, TB, or DB, SFT + GFlow, target gradient ratio rho = 1.0, calibration
   batches 5, calibration seed 1234, calibration epsilon 1e-12.
 - Sampler: SASRec curriculum, 10 epochs of the fine-tuning examples,
-  K = 10 negatives, temperature 1.0.
+  K = 3 negatives, temperature 1.0.
 - Schedule from `configs/exp2-tuned-params/finetune_base_matched.json`: lr
-  3e-5, weight decay 0.01, effective batch 2048 (32 × 64), max epochs 500,
+  5e-5, weight decay 0.01, effective batch 2048 (32 × 64), max epochs 500,
   validation every epoch, monitor `val/sft/ndcg@5` (maximize), patience 5 after a
   10-epoch warmup, initial validation enabled, max grad norm 0.5, fp16 AMP.
 - Final evaluation: the existing constrained beam evaluation on validation and

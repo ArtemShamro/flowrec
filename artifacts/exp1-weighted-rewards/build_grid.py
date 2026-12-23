@@ -79,7 +79,7 @@ def build_template(dataset, year, protocol):
         batching=batching, objective=OBJECTIVES[0],
         seeds=list(SEEDS), objectives=list(OBJECTIVES),
         save_best=True, save_last=False,
-        rho=1.0, num_negatives=10, calibration_batches=5,
+        rho=1.0, num_negatives=3, calibration_batches=5,
         calibration_seed=1234, calibration_eps=1e-12, cache_dtype='float32',
         cache_batch_size=32, probe_example_index=0, probe_chunk_size=32,
         probe_eval_every=100, probe_steps=1000, sanity_nll_threshold=6.0,

@@ -133,7 +133,7 @@
         ]
       },
       "optimizer": {
-        "lr": 3e-05,
+        "lr": 5e-05,
         "weight_decay": 0.01,
         "betas": [
           0.9,
@@ -157,7 +157,7 @@
         "reward_tau": 8.0,
         "reward_protocol": "danil_sigmoid_log_composition",
         "schedule": {
-          "lr": 3e-05,
+          "lr": 5e-05,
           "weight_decay": 0.01,
           "effective_batch": 2048,
           "max_epochs": 500,
@@ -208,7 +208,7 @@
         "save_best": true,
         "save_last": false,
         "rho": 1.0,
-        "num_negatives": 10,
+        "num_negatives": 3,
         "calibration_batches": 5,
         "calibration_seed": 1234,
         "calibration_eps": 1e-12,
