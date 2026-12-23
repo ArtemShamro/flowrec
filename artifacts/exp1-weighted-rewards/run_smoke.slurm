@@ -9,8 +9,8 @@
 #SBATCH --time=00:10:00
 #SBATCH --mail-user=adshamro@edu.hse.ru
 #SBATCH --mail-type=END,FAIL
-#SBATCH --output=artifacts/exp1-weighted-rewards/logs/first_series_single_seed/smoke_%j.out
-#SBATCH --error=artifacts/exp1-weighted-rewards/logs/first_series_single_seed/smoke_%j.err
+#SBATCH --output=artifacts/exp1-weighted-rewards/logs/03-reward-power/smoke_%j.out
+#SBATCH --error=artifacts/exp1-weighted-rewards/logs/03-reward-power/smoke_%j.err
 
 # Submit from the repository root:
 #   sbatch artifacts/exp1-weighted-rewards/run_smoke.slurm

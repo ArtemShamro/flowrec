@@ -133,10 +133,20 @@ def expand_sweep_spec(spec):
         raise ValueError('sweep.json requires a non-empty dataset or datasets value')
     seeds = spec.get('seed', spec.get('seeds'))
     objectives = spec.get('objective', spec.get('objectives'))
+    reward_functions = spec.get('reward_function', spec.get('reward_functions'))
+    reward_powers = spec.get('reward_power', spec.get('reward_powers'))
     if not isinstance(seeds, list) or not seeds:
         raise ValueError('sweep.json requires a non-empty seed list')
     if not isinstance(objectives, list) or not objectives:
         raise ValueError('sweep.json requires a non-empty objective list')
+    if not isinstance(reward_functions, list) or not reward_functions:
+        raise ValueError('sweep.json requires a non-empty reward_function list')
+    if not isinstance(reward_powers, list) or not reward_powers:
+        raise ValueError('sweep.json requires a non-empty reward_power list')
+    if any(str(function) not in {'weighted_sum', 'multiply'} for function in reward_functions):
+        raise ValueError('reward_function must contain only weighted_sum or multiply')
+    if any(float(power) <= 0.0 for power in reward_powers):
+        raise ValueError('reward_power values must be positive')
 
     reward_weights = spec.get('reward_weights', spec.get('weights'))
     if not isinstance(reward_weights, list) or not reward_weights:
@@ -153,14 +163,19 @@ def expand_sweep_spec(spec):
     for dataset in datasets:
         for weights in normalized_weights:
             relevance, novelty = weights
-            for objective in objectives:
-                for seed in seeds:
-                    run_id = (f'{dataset}_rel{weight_text(relevance)}_nov{weight_text(novelty)}'
-                              f'_{objective}_seed{int(seed)}')
-                    rows.append(dict(index=len(rows), run_id=run_id,
-                                     dataset=str(dataset), weights=weights,
-                                     objective=str(objective), seed=int(seed),
-                                     series_name=series_name))
+            for reward_function in reward_functions:
+                for reward_power in reward_powers:
+                    for objective in objectives:
+                        for seed in seeds:
+                            run_id = (f'{dataset}_rel{weight_text(relevance)}_nov{weight_text(novelty)}'
+                                      f'_{reward_function}_power{weight_text(reward_power)}'
+                                      f'_{objective}_seed{int(seed)}')
+                            rows.append(dict(index=len(rows), run_id=run_id,
+                                             dataset=str(dataset), weights=weights,
+                                             reward_function=str(reward_function),
+                                             reward_power=float(reward_power),
+                                             objective=str(objective), seed=int(seed),
+                                             series_name=series_name))
     return rows
 
 
@@ -193,6 +208,8 @@ def load_run(index):
             reward=dict(delta=1.0, normalization='minmax', reward_epsilon=1e-6)))
     config['method']['reward']['components'] = components
     config['task01']['weights'] = [relevance, novelty]
+    config['task01']['reward_function'] = str(entry['reward_function'])
+    config['task01']['reward_power'] = float(entry['reward_power'])
     config['task01']['objective'] = str(entry['objective'])
     config['task01']['series_name'] = entry['series_name']
     config['seed'] = int(entry['seed'])
@@ -208,6 +225,12 @@ def preflight(config):
         raise SystemExit('Missing required assets:\n' + '\n'.join(missing))
     if config['method']['reward_model'] != 'mixed':
         raise ValueError('Expected a linear mixture')
+    task = config.get('task01', {})
+    reward_function = str(task.get('reward_function', 'weighted_sum'))
+    if reward_function not in {'weighted_sum', 'multiply'}:
+        raise ValueError('task01.reward_function must be weighted_sum or multiply')
+    if float(task.get('reward_power', 1.0)) <= 0.0:
+        raise ValueError('task01.reward_power must be positive')
     # The shared reward-cache builder floors components at GFLOW_REWARD_EPSILON
     # (1e-6). Keep the configured floor identical to avoid a silent mismatch.
     floor = float(config['method'].get('reward_epsilon', 1e-6))
@@ -291,7 +314,7 @@ def build_factorized_cache(config, resolved_path, run_dir, device, t):
         opened[name] = FactorizedRewardCache(output, power=1.0)
     composed = ComposedFactorizedRewardCache(
         [(str(c['name']), opened[str(c['name'])], float(c['weight'])) for c in components],
-        composition='weighted_sum', power=float(t['reward_power']))
+        composition=str(t['reward_function']), power=float(t['reward_power']))
     return composed, opened, root
 
 

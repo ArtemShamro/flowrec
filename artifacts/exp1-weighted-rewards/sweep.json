@@ -1,10 +1,9 @@
 {
   "version": 1,
-  "series_name": "02-minmax-norm",
+  "series_name": "03-reward-power",
   "description": "Declarative exp1 weighted-rewards sweep; run.py expands the Cartesian product at launch.",
   "dataset": [
-    "beauty",
-    "instruments"
+    "beauty"
   ],
   "seed": [
     42
@@ -35,5 +34,14 @@
       "sasrec": 1.0,
       "novelty": 0.0
     }
+  ],
+  "reward_function": [
+    "weighted_sum",
+    "multiply"
+  ],
+  "reward_power": [
+    0.25,
+    1.0,
+    4.0
   ]
 }

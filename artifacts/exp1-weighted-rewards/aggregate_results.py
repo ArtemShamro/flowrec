@@ -10,7 +10,8 @@ PACKAGE = Path(__file__).resolve().parent
 sys.path.insert(0, str(PACKAGE))
 from run import expand_sweep_spec, sweep_series_name  # noqa: E402
 CORE_FIELDS = [
-    "dataset", "series_name", "relevance_weight", "novelty_weight", "seed", "run_id", "tag", "kind",
+    "dataset", "series_name", "relevance_weight", "novelty_weight", "reward_function", "reward_power",
+    "seed", "run_id", "tag", "kind",
     "status", "best_epoch", "best_metric", "checkpoint", "gflow_weight",
 ]
 PROBE_FIELDS = (
@@ -45,6 +46,8 @@ def main():
             "dataset": entry.get("dataset", run_id.split("_rel")[0]),
             "relevance_weight": weights[0],
             "novelty_weight": weights[1],
+            "reward_function": entry.get("reward_function"),
+            "reward_power": entry.get("reward_power"),
             "seed": entry.get("seed"),
             "series_name": series_name,
             "run_id": run_id,

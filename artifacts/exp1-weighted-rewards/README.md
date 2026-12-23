@@ -1,14 +1,15 @@
 # EXP1 — weighted-rewards TIGER fine-tuning
 
-Thirty independent TIGER fine-tuning runs: Beauty and Instruments × five fixed
-relevance/novelty weights × three objectives × one seed (42). The package reuses the existing TIGER
+Ninety independent TIGER fine-tuning runs: Beauty × five fixed
+relevance/novelty weights × two reward functions × three reward powers × three
+objectives × one seed (42). The package reuses the existing TIGER
 model, reward components, GFlow trainer, reward-cache builder, and evaluation
 helpers; it does not modify `flowrec/`.
 
 ## Grid
 
 `sweep.json` is a compact declarative specification. It contains the dataset,
-reward-weight combinations, objectives, and seeds; `run.py` expands their
+reward-weight combinations, reward functions, reward powers, objectives, and seeds; `run.py` expands their
 Cartesian product into one deterministic SLURM array entry per combination.
 `rel` is the weight of the SASRec reward, `nov` the weight of novelty.
 
@@ -21,22 +22,27 @@ rejected.
 
 | Parameter | Values |
 | --- | --- |
-| Dataset | `beauty`, `instruments` |
+| Dataset | `beauty` |
 | SASRec weight | `0.00`, `0.25`, `0.50`, `0.75`, `1.00` |
 | Novelty weight | `1.00`, `0.75`, `0.50`, `0.25`, `0.00` |
+| Reward function | `weighted_sum`, `multiply` |
+| Reward power | `0.25`, `1`, `4` |
 | Objective | `db`, `prefix_ce`, `tb` |
 | Seed | `42` |
 
-The run ID encodes the dataset, exact reward weights, objective, and seed, for
-example `beauty_rel0.5_nov0.5_prefix_ce_seed42`.
+The run ID encodes the dataset, exact reward weights, reward function, power,
+objective, and seed, for example
+`beauty_rel0.5_nov0.5_multiply_power4_prefix_ce_seed42`.
 
 ## Approved protocol
 
-- Reward: `R = w_rel * minmax_batch(SASRec score) + w_nov * R_novelty`,
-  where SASRec min-max is computed per history over the full item catalog,
-  followed by the GFlow positive floor `1e-6`. Components use `normalize: none`
-  and equal mixture weights per run; no batch normalization, no product of
-  rewards, no log-reward sum.
+- Reward components: SASRec uses `minmax_batch` over the full item catalog for
+  each history; novelty uses the training-catalog `minmax` reward. The two
+  reward functions are `weighted_sum`:
+  `(w_rel * Rel + w_nov * Nov)^power`; and `multiply`:
+  `(Rel^w_rel * Nov^w_nov)^power`. Each result is floored at `1e-6` for GFlow.
+  The multiply form matches Danil's geometric composition before the outer
+  reward power.
 - SASRec transform: batch-wise `minmax_batch`, temperature 1.0, score shift 0.0, reward scale
   1.0, reward epsilon 1e-6. The teacher is frozen and is also used by the
   fixed SASRec curriculum sampler.
@@ -58,7 +64,7 @@ example `beauty_rel0.5_nov0.5_prefix_ce_seed42`.
 - Every run starts from the same dataset-specific exp2 initial TIGER
   checkpoint. A run is never initialized from another grid point.
 
-The fixed protocol and the two dataset templates are in `base_config.json`.
+The fixed protocol and the Beauty dataset template are in `base_config.json`.
 Validation NDCG is used for checkpoint selection and early stopping. Only the
 best model is written (`best.pt`); final metrics are evaluated after reloading
 that checkpoint. The 90 grid rows are in `sweep.json`. `run.py` resolves one complete
@@ -70,7 +76,7 @@ configuration in memory and stores it in the run's `input_config.json` and
 | File | Purpose |
 | --- | --- |
 | `build_grid.py` | Regenerates `base_config.json` and the deterministic `sweep.json` from exp2 configs. |
-| `base_config.json` | One file with the shared protocol and dataset-specific templates. |
+| `base_config.json` | One file with the shared protocol and the Beauty template. |
 | `sweep.json` | Compact sweep axes; expanded at startup into 90 deterministic array rows. |
 | `run.py` | Resolves one sweep index per invocation; modes: preflight, validate, train, probe. |
 | `preflight_all.sh` | Runs file preflight for all sweep entries; exits non-zero if any asset is missing. |
@@ -113,8 +119,8 @@ On the cluster, the same check can run as a short single-node SLURM job:
 
 ```bash
 sbatch artifacts/exp1-weighted-rewards/run_smoke.slurm
-# Use another sweep row, for example Instruments index 6:
-sbatch --export=ALL,SMOKE_INDEX=6 artifacts/exp1-weighted-rewards/run_smoke.slurm
+# Use another sweep row, for example the first multiply configuration at index 45:
+sbatch --export=ALL,SMOKE_INDEX=45 artifacts/exp1-weighted-rewards/run_smoke.slurm
 ```
 
 The smoke job requests one GPU, loads the selected datamodule and checkpoints,
@@ -151,10 +157,10 @@ sbatch artifacts/exp1-weighted-rewards/run_array.slurm
 The `logs/<series_name>/` directory must exist before submission:
 
 ```bash
-mkdir -p artifacts/exp1-weighted-rewards/logs/first_series_single_seed
+mkdir -p artifacts/exp1-weighted-rewards/logs/03-reward-power
 ```
 
-`run_array.slurm` defaults to indices 0–29, one V100-class GPU, 8 CPUs, 32 GB,
+`run_array.slurm` defaults to indices 0–89, one V100-class GPU, 8 CPUs, 32 GB,
 and 8 hours. The 8-hour limit leaves room for reward-cache construction and
 validation around the approximately five-hour training estimate.
 Override resources and concurrency on the command line; `%2` limits concurrent
@@ -162,7 +168,7 @@ array elements:
 
 ```bash
 sbatch --array=0-5%2 run_array.slurm
-sbatch --array=0-29%3 --mem=48G --time=10:00:00 run_array.slurm
+sbatch --array=0-89%3 --mem=48G --time=10:00:00 run_array.slurm
 sbatch --array=7 run_array.slurm
 ```
 

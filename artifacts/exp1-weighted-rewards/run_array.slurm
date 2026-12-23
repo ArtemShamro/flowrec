@@ -1,14 +1,14 @@
 #!/bin/bash
 #SBATCH --job-name=exp1-weighted-rewards
-#SBATCH --array=0-29
+#SBATCH --array=0-89
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=8
 #SBATCH --gpus=1
 #SBATCH --constraint="type_a|type_b|type_c"
 #SBATCH --time=07:00:00
-#SBATCH --output=artifacts/exp1-weighted-rewards/logs/first_series_single_seed/%A_%a.out
-#SBATCH --error=artifacts/exp1-weighted-rewards/logs/first_series_single_seed/%A_%a.err
+#SBATCH --output=artifacts/exp1-weighted-rewards/logs/03-reward-power/%A_%a.out
+#SBATCH --error=artifacts/exp1-weighted-rewards/logs/03-reward-power/%A_%a.err
 
 # Submit from the repository root:
 #   sbatch artifacts/exp1-weighted-rewards/run_array.slurm

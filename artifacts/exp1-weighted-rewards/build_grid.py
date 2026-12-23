@@ -5,11 +5,13 @@ from pathlib import Path
 
 PACKAGE = Path(__file__).resolve().parent
 ROOT = PACKAGE.parents[1]
-SERIES_NAME = 'first_series_single_seed'
+SERIES_NAME = '03-reward-power'
 WEIGHTS = [(x, 1.0 - x) for x in (0.0, 0.25, 0.5, 0.75, 1.0)]
+REWARD_POWERS = (0.25, 1.0, 4.0)
+REWARD_FUNCTIONS = ('weighted_sum', 'multiply')
 SEEDS = (42,)
 OBJECTIVES = ('db', 'prefix_ce', 'tb')
-DATASETS = (('beauty', 2014), ('instruments', 2018))
+DATASETS = (('beauty', 2014),)
 MONITOR = 'val/sft/ndcg@5'
 MONITOR_MODE = 'max'
 
@@ -66,13 +68,14 @@ def build_template(dataset, year, protocol):
     config['task01'] = dict(
         dataset=dataset, series_name=SERIES_NAME, source_config=source,
         source_protocol='configs/exp2-tuned-params/finetune_base_matched.json',
-        weights=[0.0, 0.0],
+        weights=[0.0, 0.0], reward_function=REWARD_FUNCTIONS[0],
+        reward_power=REWARD_POWERS[0],
         schedule=dict(schedule, monitor=MONITOR, monitor_mode=MONITOR_MODE,
                       save_best=True, save_last=False),
         batching=batching, objective=OBJECTIVES[0],
         seeds=list(SEEDS), objectives=list(OBJECTIVES),
         save_best=True, save_last=False,
-        rho=1.0, reward_power=1.0, num_negatives=10, calibration_batches=5,
+        rho=1.0, num_negatives=10, calibration_batches=5,
         calibration_seed=1234, calibration_eps=1e-12, cache_dtype='float32',
         cache_batch_size=32, probe_example_index=0, probe_chunk_size=32,
         probe_eval_every=100, probe_steps=1000, sanity_nll_threshold=6.0,
@@ -97,13 +100,17 @@ def build():
             dict(sasrec=float(relevance), novelty=float(novelty))
             for relevance, novelty in WEIGHTS
         ],
+        reward_function=list(REWARD_FUNCTIONS),
+        reward_power=list(REWARD_POWERS),
     )
     base = dict(version=1, description='EXP1 weighted-rewards protocol and dataset templates',
                 weights_order=['sasrec', 'novelty'], objectives=list(OBJECTIVES),
-                seeds=list(SEEDS), templates=templates)
+                seeds=list(SEEDS), reward_functions=list(REWARD_FUNCTIONS),
+                reward_powers=list(REWARD_POWERS), templates=templates)
     (PACKAGE / 'base_config.json').write_text(json.dumps(base, indent=2) + '\n')
     (PACKAGE / 'sweep.json').write_text(json.dumps(sweep, indent=2) + '\n')
-    count = len(DATASETS) * len(SEEDS) * len(OBJECTIVES) * len(WEIGHTS)
+    count = (len(DATASETS) * len(SEEDS) * len(OBJECTIVES) * len(WEIGHTS)
+             * len(REWARD_FUNCTIONS) * len(REWARD_POWERS))
     print(f'Generated base_config.json and compact sweep.json ({count} expanded runs).')
 
 
