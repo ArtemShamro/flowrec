@@ -1,7 +1,7 @@
 # EXP1 — weighted-rewards TIGER fine-tuning
 
-Ninety independent TIGER fine-tuning runs: Beauty × five fixed
-relevance/novelty weights × two reward functions × three reward powers × three
+Forty independent TIGER fine-tuning runs: Beauty × five fixed
+relevance/novelty weights × two reward functions × two reward powers × two
 objectives × one seed (42). The package reuses the existing TIGER
 model, reward components, GFlow trainer, reward-cache builder, and evaluation
 helpers; it does not modify `flowrec/`.
@@ -26,8 +26,8 @@ rejected.
 | SASRec weight | `0.00`, `0.25`, `0.50`, `0.75`, `1.00` |
 | Novelty weight | `1.00`, `0.75`, `0.50`, `0.25`, `0.00` |
 | Reward function | `weighted_sum`, `multiply` |
-| Reward power | `0.25`, `1`, `4` |
-| Objective | `db`, `prefix_ce`, `tb` |
+| Reward power | `0.25`, `4` |
+| Objective | `db`, `prefix_ce` |
 | Seed | `42` |
 
 The run ID encodes the dataset, exact reward weights, reward function, power,
@@ -50,7 +50,7 @@ objective, and seed, for example
   `normalization: minmax`, and `reward_epsilon: 1e-6`. Counts are computed from
   the training split only; the resulting item reward table is reused for every
   batch.
-- Objective: DB, PrefixCE, or TB, SFT + GFlow, target gradient ratio rho = 1.0, calibration
+- Objective: DB or PrefixCE, SFT + GFlow, target gradient ratio rho = 1.0, calibration
   batches 5, calibration seed 1234, calibration epsilon 1e-12.
 - Sampler: SASRec curriculum, 10 epochs of the fine-tuning examples,
   K = 10 negatives, temperature 1.0.
@@ -67,7 +67,7 @@ objective, and seed, for example
 The fixed protocol and the Beauty dataset template are in `base_config.json`.
 Validation NDCG is used for checkpoint selection and early stopping. Only the
 best model is written (`best.pt`); final metrics are evaluated after reloading
-that checkpoint. The 90 grid rows are in `sweep.json`. `run.py` resolves one complete
+that checkpoint. The 40 grid rows are in `sweep.json`. `run.py` resolves one complete
 configuration in memory and stores it in the run's `input_config.json` and
 `resolved_config.json`.
 
@@ -77,7 +77,7 @@ configuration in memory and stores it in the run's `input_config.json` and
 | --- | --- |
 | `build_grid.py` | Regenerates `base_config.json` and the deterministic `sweep.json` from exp2 configs. |
 | `base_config.json` | One file with the shared protocol and the Beauty template. |
-| `sweep.json` | Compact sweep axes; expanded at startup into 90 deterministic array rows. |
+| `sweep.json` | Compact sweep axes; expanded at startup into 40 deterministic array rows. |
 | `run.py` | Resolves one sweep index per invocation; modes: preflight, validate, train, probe. |
 | `preflight_all.sh` | Runs file preflight for all sweep entries; exits non-zero if any asset is missing. |
 | `run_smoke.slurm` | Runs one GPU-backed preflight and model/data validation before an array submission. |
@@ -87,7 +87,7 @@ configuration in memory and stores it in the run's `input_config.json` and
 
 ## Status and preflight
 
-The grid uses Beauty and Instruments; each dataset uses its own initial
+The grid uses Beauty; it uses the Beauty initial
 TIGER/SASRec checkpoints.
 
 Run this before submitting anything:
@@ -112,15 +112,15 @@ frozen-teacher sanity NDCG) is checked by:
 python run.py --index 0 --mode validate --device cuda
 ```
 
-That is the mode to use to confirm the Instruments checkpoint, semantic-ID
-table, and teacher agree before starting its grid.
+That is the mode to use to confirm the Beauty checkpoint, semantic-ID table,
+and teacher agree before starting its grid.
 
 On the cluster, the same check can run as a short single-node SLURM job:
 
 ```bash
 sbatch artifacts/exp1-weighted-rewards/run_smoke.slurm
-# Use another sweep row, for example the first multiply configuration at index 45:
-sbatch --export=ALL,SMOKE_INDEX=45 artifacts/exp1-weighted-rewards/run_smoke.slurm
+# Use another sweep row, for example the first multiply configuration at index 20:
+sbatch --export=ALL,SMOKE_INDEX=20 artifacts/exp1-weighted-rewards/run_smoke.slurm
 ```
 
 The smoke job requests one GPU, loads the selected datamodule and checkpoints,
@@ -160,7 +160,7 @@ The `logs/<series_name>/` directory must exist before submission:
 mkdir -p artifacts/exp1-weighted-rewards/logs/03-reward-power
 ```
 
-`run_array.slurm` defaults to indices 0–89, one V100-class GPU, 8 CPUs, 32 GB,
+`run_array.slurm` defaults to indices 0–39, one V100-class GPU, 8 CPUs, 32 GB,
 and 8 hours. The 8-hour limit leaves room for reward-cache construction and
 validation around the approximately five-hour training estimate.
 Override resources and concurrency on the command line; `%2` limits concurrent
@@ -168,7 +168,7 @@ array elements:
 
 ```bash
 sbatch --array=0-5%2 run_array.slurm
-sbatch --array=0-89%3 --mem=48G --time=10:00:00 run_array.slurm
+sbatch --array=0-39%3 --mem=48G --time=10:00:00 run_array.slurm
 sbatch --array=7 run_array.slurm
 ```
 

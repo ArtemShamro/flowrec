@@ -16,7 +16,7 @@
 #   sbatch artifacts/exp1-weighted-rewards/run_smoke.slurm
 #
 # Check another sweep row with:
-#   sbatch --export=ALL,SMOKE_INDEX=6 artifacts/exp1-weighted-rewards/run_smoke.slurm
+#   sbatch --export=ALL,SMOKE_INDEX=20 artifacts/exp1-weighted-rewards/run_smoke.slurm
 #
 # This job validates the files, Python environment, GPU, datamodule, TIGER
 # checkpoint, and SASRec teacher. It does not start training or submit an array.

@@ -10,8 +10,7 @@
   ],
   "objective": [
     "db",
-    "prefix_ce",
-    "tb"
+    "prefix_ce"
   ],
   "reward_weights": [
     {
@@ -41,7 +40,6 @@
   ],
   "reward_power": [
     0.25,
-    1.0,
     4.0
   ]
 }

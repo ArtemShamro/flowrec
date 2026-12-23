@@ -1,6 +1,6 @@
 #!/bin/bash
 #SBATCH --job-name=exp1-weighted-rewards
-#SBATCH --array=0-89
+#SBATCH --array=0-39
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=8
