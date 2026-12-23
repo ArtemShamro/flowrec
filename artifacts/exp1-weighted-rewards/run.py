@@ -198,10 +198,11 @@ def load_run(index):
     except KeyError as exc:
         raise ValueError(f'No base template for dataset {entry.get("dataset")!r}') from exc
     relevance, novelty = (float(x) for x in entry['weights'])
+    sasrec_transform = str(config.get('task01', {}).get('sasrec_transform', 'minmax_batch'))
     components = []
     if relevance > 0:
         components.append(dict(name='sasrec', weight=relevance, normalize='none',
-            reward=dict(transform='minmax_batch', temperature=1.0, score_shift=0.0,
+            reward=dict(transform=sasrec_transform, temperature=1.0, score_shift=0.0,
                         reward_scale=1.0, reward_epsilon=1e-6)))
     if novelty > 0:
         components.append(dict(name='novelty', weight=novelty, normalize='none',
@@ -231,6 +232,20 @@ def preflight(config):
         raise ValueError('task01.reward_function must be weighted_sum or multiply')
     if float(task.get('reward_power', 1.0)) <= 0.0:
         raise ValueError('task01.reward_power must be positive')
+    sasrec_transform = str(task.get('sasrec_transform', 'minmax_batch'))
+    if sasrec_transform not in {'minmax_batch', 'sigmoid', 'softplus', 'identity', 'exp', 'rank_percentile'}:
+        raise ValueError(f'Unsupported task01.sasrec_transform: {sasrec_transform!r}')
+    reward_tau = task.get('reward_tau')
+    if reward_tau is not None and float(reward_tau) <= 0.0:
+        raise ValueError('task01.reward_tau must be positive')
+    if str(task.get('reward_protocol', '')) == 'danil_sigmoid_log_composition':
+        if sasrec_transform != 'sigmoid':
+            raise ValueError('Danil sigmoid-log protocol requires sasrec_transform=sigmoid')
+        if reward_function != 'multiply':
+            raise ValueError('Danil sigmoid-log protocol requires multiply composition')
+        if reward_tau is None or not math.isclose(float(task.get('reward_power', 1.0)),
+                                                   float(reward_tau), rel_tol=0.0, abs_tol=1e-12):
+            raise ValueError('Danil sigmoid-log protocol requires reward_power == reward_tau')
     # The shared reward-cache builder floors components at GFLOW_REWARD_EPSILON
     # (1e-6). Keep the configured floor identical to avoid a silent mismatch.
     floor = float(config['method'].get('reward_epsilon', 1e-6))
@@ -246,8 +261,8 @@ def preflight(config):
     for component in components:
         cfg = component['reward']
         if component['name'] == 'sasrec':
-            if cfg.get('transform') != 'minmax_batch':
-                raise ValueError('SASRec relevance must use the approved batch min-max transform')
+            if cfg.get('transform') != sasrec_transform:
+                raise ValueError('SASRec reward transform disagrees with task01.sasrec_transform')
             if (float(cfg.get('temperature', 1.0)) != 1.0
                     or float(cfg.get('score_shift', 0.0)) != 0.0
                     or float(cfg.get('reward_scale', 1.0)) != 1.0):

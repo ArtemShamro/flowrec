@@ -9,14 +9,14 @@
 #SBATCH --time=00:10:00
 #SBATCH --mail-user=adshamro@edu.hse.ru
 #SBATCH --mail-type=END,FAIL
-#SBATCH --output=artifacts/exp1-weighted-rewards/logs/03-reward-power/smoke_%j.out
-#SBATCH --error=artifacts/exp1-weighted-rewards/logs/03-reward-power/smoke_%j.err
+#SBATCH --output=artifacts/exp1-weighted-rewards/logs/04-sasrec-sigmoid/smoke_%j.out
+#SBATCH --error=artifacts/exp1-weighted-rewards/logs/04-sasrec-sigmoid/smoke_%j.err
 
 # Submit from the repository root:
 #   sbatch artifacts/exp1-weighted-rewards/run_smoke.slurm
 #
 # Check another sweep row with:
-#   sbatch --export=ALL,SMOKE_INDEX=20 artifacts/exp1-weighted-rewards/run_smoke.slurm
+#   sbatch --export=ALL,SMOKE_INDEX=7 artifacts/exp1-weighted-rewards/run_smoke.slurm
 #
 # This job validates the files, Python environment, GPU, datamodule, TIGER
 # checkpoint, and SASRec teacher. It does not start training or submit an array.

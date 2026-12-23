@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "series_name": "03-reward-power",
-  "description": "Declarative exp1 weighted-rewards sweep; run.py expands the Cartesian product at launch.",
+  "series_name": "04-sasrec-sigmoid",
+  "description": "Declarative exp1 sweep using Danil-compatible sigmoid SASRec rewards and log-space geometric composition.",
   "dataset": [
     "beauty"
   ],
@@ -9,8 +9,9 @@
     42
   ],
   "objective": [
-    "db",
-    "prefix_ce"
+    "prefix_ce",
+    "tb",
+    "db"
   ],
   "reward_weights": [
     {
@@ -35,11 +36,9 @@
     }
   ],
   "reward_function": [
-    "weighted_sum",
     "multiply"
   ],
   "reward_power": [
-    0.25,
-    4.0
+    8.0
   ]
 }

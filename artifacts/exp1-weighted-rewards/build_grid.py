@@ -5,15 +5,17 @@ from pathlib import Path
 
 PACKAGE = Path(__file__).resolve().parent
 ROOT = PACKAGE.parents[1]
-SERIES_NAME = '03-reward-power'
+SERIES_NAME = '04-sasrec-sigmoid'
 WEIGHTS = [(x, 1.0 - x) for x in (0.0, 0.25, 0.5, 0.75, 1.0)]
-REWARD_POWERS = (0.25, 4.0)
-REWARD_FUNCTIONS = ('weighted_sum', 'multiply')
+REWARD_POWERS = (8.0,)
+REWARD_FUNCTIONS = ('multiply',)
 SEEDS = (42,)
-OBJECTIVES = ('db', 'prefix_ce')
+OBJECTIVES = ('prefix_ce', 'tb', 'db')
 DATASETS = (('beauty', 2014),)
 MONITOR = 'val/sft/ndcg@5'
 MONITOR_MODE = 'max'
+SASREC_TRANSFORM = 'sigmoid'
+REWARD_TAU = 8.0
 
 
 def weight_text(value):
@@ -69,8 +71,10 @@ def build_template(dataset, year, protocol):
         dataset=dataset, series_name=SERIES_NAME, source_config=source,
         source_protocol='configs/exp2-tuned-params/finetune_base_matched.json',
         weights=[0.0, 0.0], reward_function=REWARD_FUNCTIONS[0],
-        reward_power=REWARD_POWERS[0],
-        schedule=dict(schedule, monitor=MONITOR, monitor_mode=MONITOR_MODE,
+        reward_power=REWARD_POWERS[0], sasrec_transform=SASREC_TRANSFORM,
+        reward_tau=REWARD_TAU,
+        reward_protocol='danil_sigmoid_log_composition',
+        schedule=dict(schedule, seeds_sft_only=list(SEEDS), monitor=MONITOR, monitor_mode=MONITOR_MODE,
                       save_best=True, save_last=False),
         batching=batching, objective=OBJECTIVES[0],
         seeds=list(SEEDS), objectives=list(OBJECTIVES),
@@ -92,7 +96,7 @@ def build():
     sweep = dict(
         version=1,
         series_name=SERIES_NAME,
-        description='Declarative exp1 weighted-rewards sweep; run.py expands the Cartesian product at launch.',
+        description='Declarative exp1 sweep using Danil-compatible sigmoid SASRec rewards and log-space geometric composition.',
         dataset=[dataset for dataset, _ in DATASETS],
         seed=list(SEEDS),
         objective=list(OBJECTIVES),
@@ -106,7 +110,9 @@ def build():
     base = dict(version=1, description='EXP1 weighted-rewards protocol and dataset templates',
                 weights_order=['sasrec', 'novelty'], objectives=list(OBJECTIVES),
                 seeds=list(SEEDS), reward_functions=list(REWARD_FUNCTIONS),
-                reward_powers=list(REWARD_POWERS), templates=templates)
+                reward_powers=list(REWARD_POWERS), sasrec_transform=SASREC_TRANSFORM,
+                reward_tau=REWARD_TAU, reward_protocol='danil_sigmoid_log_composition',
+                templates=templates)
     (PACKAGE / 'base_config.json').write_text(json.dumps(base, indent=2) + '\n')
     (PACKAGE / 'sweep.json').write_text(json.dumps(sweep, indent=2) + '\n')
     count = (len(DATASETS) * len(SEEDS) * len(OBJECTIVES) * len(WEIGHTS)

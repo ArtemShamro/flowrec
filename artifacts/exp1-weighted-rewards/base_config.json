@@ -6,20 +6,22 @@
     "novelty"
   ],
   "objectives": [
-    "db",
-    "prefix_ce"
+    "prefix_ce",
+    "tb",
+    "db"
   ],
   "seeds": [
     42
   ],
   "reward_functions": [
-    "weighted_sum",
     "multiply"
   ],
   "reward_powers": [
-    0.25,
-    4.0
+    8.0
   ],
+  "sasrec_transform": "sigmoid",
+  "reward_tau": 8.0,
+  "reward_protocol": "danil_sigmoid_log_composition",
   "templates": {
     "beauty": {
       "experiment_name": "beauty_template",
@@ -142,15 +144,18 @@
       "scheduler": null,
       "task01": {
         "dataset": "beauty",
-        "series_name": "03-reward-power",
+        "series_name": "04-sasrec-sigmoid",
         "source_config": "configs/exp2-tuned-params/tiger_beauty_sft.json",
         "source_protocol": "configs/exp2-tuned-params/finetune_base_matched.json",
         "weights": [
           0.0,
           0.0
         ],
-        "reward_function": "weighted_sum",
-        "reward_power": 0.25,
+        "reward_function": "multiply",
+        "reward_power": 8.0,
+        "sasrec_transform": "sigmoid",
+        "reward_tau": 8.0,
+        "reward_protocol": "danil_sigmoid_log_composition",
         "schedule": {
           "lr": 3e-05,
           "weight_decay": 0.01,
@@ -171,9 +176,7 @@
             20
           ],
           "seeds_sft_only": [
-            42,
-            43,
-            44
+            42
           ],
           "seed_gflow": 42,
           "gflow_curriculum_epochs": 10,
@@ -193,13 +196,14 @@
           "val_sample_fraction": null,
           "val_sample_resample": false
         },
-        "objective": "db",
+        "objective": "prefix_ce",
         "seeds": [
           42
         ],
         "objectives": [
-          "db",
-          "prefix_ce"
+          "prefix_ce",
+          "tb",
+          "db"
         ],
         "save_best": true,
         "save_last": false,
