@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Mapping, Protocol
 
 import torch
 
@@ -72,7 +72,10 @@ class _PrecomputedRewardCache:
         device: torch.device,
         *,
         include_full: bool = False,
-    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]:
+        return_diagnostics: bool = False,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None] | tuple[
+        torch.Tensor, torch.Tensor, torch.Tensor | None, dict[str, Any]
+    ]:
         idx = self._checked_indices(indices)
         rows = candidate_rows.detach().cpu().long()
         if rows.ndim != 2 or rows.size(0) != idx.numel():
@@ -118,13 +121,20 @@ class _PrecomputedRewardCache:
             missing = idx[~covered].tolist()
             raise IndexError(f"Reward cache has no shard for example indices: {missing[:8]}")
 
-        return (
+        result = (
             selected.to(device=device, non_blocking=True),
             reward_sum.to(device=device, non_blocking=True),
             transformed_full.to(device=device, non_blocking=True)
             if transformed_full is not None
             else None,
         )
+        if return_diagnostics:
+            return (*result, {
+                "components": {},
+                "composed_before_power": result[0],
+                "final": result[0],
+            })
+        return result
 
     @staticmethod
     def _power_sum_key(power: float) -> str:
@@ -451,6 +461,7 @@ class GFlowMethod(FlowRecMethod):
         cache_kwargs = {"prepared": prepared} if prepared is not None else {}
         needs_exact_flows = self.cfg.objective in {"db", "subtb", "prefix_ce", "q_distill"}
         full_rewards = None
+        reward_diagnostics: dict[str, Any] | None = None
         if self.cfg.candidate_sampler in {"q", "q_curriculum"}:
             # Read the powered catalog once for both sampling and loss. A row
             # id of -1 requests the cache's positive target for this example.
@@ -471,11 +482,19 @@ class GFlowMethod(FlowRecMethod):
 
         device = rows.device
         if full_rewards is None:
-            rewards, reward_sum, full_rewards = cache.select_candidates(
-                indices, rows, device=device, include_full=needs_exact_flows, **cache_kwargs
+            rewards, reward_sum, full_rewards, reward_diagnostics = cache.select_candidates(
+                indices, rows, device=device, include_full=needs_exact_flows,
+                return_diagnostics=True, **cache_kwargs
             )
         else:
             rewards = torch.where(rows.ge(0), full_rewards.gather(1, rows.clamp_min(0)), target_rewards)
+            # Q-based samplers already requested the full reward matrix. Build
+            # the selected-candidate diagnostics with one additional lookup so
+            # logging has the same semantics for every sampler.
+            _, _, _, reward_diagnostics = cache.select_candidates(
+                indices, rows, device=device, include_full=False,
+                return_diagnostics=True, **cache_kwargs
+            )
         rewards = rewards.to(device=device, dtype=torch.float32).clamp_min(GFLOW_REWARD_EPSILON)
         log_z = reward_sum.to(device=device, dtype=torch.float32).clamp_min(GFLOW_REWARD_EPSILON).log()
         trajectories.extra["reward_cache_active"] = True
@@ -487,7 +506,61 @@ class GFlowMethod(FlowRecMethod):
             "reward_cache_candidate_count": torch.tensor(trajectories.num_candidates, device=device, dtype=torch.float32),
             "reward_cache_tb_reward_sum_mean": reward_sum.detach().mean(),
         }
+        metrics.update(self._reward_diagnostic_metrics(
+            rewards, trajectories.is_positive, reward_diagnostics
+        ))
         return trajectories, rewards, log_z, metrics
+
+    @staticmethod
+    def _reward_diagnostic_metrics(
+        rewards: torch.Tensor,
+        is_positive: torch.Tensor,
+        diagnostics: Mapping[str, Any] | None,
+    ) -> dict[str, torch.Tensor]:
+        """Return scalar reward stats split into positives and negatives.
+
+        Component values are the transformed component rewards before their
+        composition and outer power. ``rewards`` is the final selected reward
+        after composition, power, and epsilon flooring. The component names
+        are read from the cache diagnostics so new reward components do not
+        require changes to the logger.
+        """
+        positive = is_positive.to(device=rewards.device).bool()
+        values: dict[str, torch.Tensor] = {"final": rewards}
+        if diagnostics:
+            components = diagnostics.get("components", {})
+            if isinstance(components, Mapping):
+                values.update({
+                    f"components/{str(name).replace('/', '_')}": value
+                    for name, value in components.items()
+                    if torch.is_tensor(value)
+                })
+            before_power = diagnostics.get("composed_before_power")
+            if torch.is_tensor(before_power):
+                values["composed_before_power"] = before_power
+
+        metrics: dict[str, torch.Tensor] = {}
+        for name, value in values.items():
+            value = value.detach().float()
+            if value.shape != positive.shape:
+                raise ValueError(
+                    f"Reward diagnostic {name!r} has shape {tuple(value.shape)}; "
+                    f"expected {tuple(positive.shape)}."
+                )
+            for split, mask in (("all", torch.ones_like(positive, dtype=torch.bool)),
+                                ("positive", positive), ("negative", ~positive)):
+                selected = value[mask]
+                prefix = f"reward/{name}/{split}"
+                metrics[f"{prefix}/count"] = torch.tensor(
+                    float(selected.numel()), device=value.device
+                )
+                if selected.numel() == 0:
+                    continue
+                metrics[f"{prefix}/mean"] = selected.mean()
+                metrics[f"{prefix}/min"] = selected.amin()
+                metrics[f"{prefix}/max"] = selected.amax()
+                metrics[f"{prefix}/std"] = selected.std(unbiased=False)
+        return metrics
 
     def _candidate_scoring_batch(
         self,

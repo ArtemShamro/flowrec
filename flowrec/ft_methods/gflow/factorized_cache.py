@@ -745,7 +745,10 @@ class ComposedFactorizedRewardCache:
         *,
         include_full: bool = False,
         prepared: Mapping[str, Any] | None = None,
-    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]:
+        return_diagnostics: bool = False,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None] | tuple[
+        torch.Tensor, torch.Tensor, torch.Tensor | None, dict[str, Any]
+    ]:
         if prepared is not None:
             _check_prepared_rows(prepared, indices, self._cache_key)
             if not isinstance(prepared.get("components"), list) or len(prepared["components"]) != len(self.caches):
@@ -753,6 +756,7 @@ class ComposedFactorizedRewardCache:
         eps = self.reward_epsilon
         combined_sel: torch.Tensor | None = None
         combined_full: torch.Tensor | None = None
+        component_selected: dict[str, torch.Tensor] = {}
         for component_index, (cache, weight) in enumerate(zip(self.caches, self.weights)):
             kwargs = {} if prepared is None else {"prepared": prepared["components"][component_index]}
             sel, _, full = cache.select_candidates(
@@ -761,6 +765,7 @@ class ComposedFactorizedRewardCache:
             assert full is not None
             sel = sel.float().clamp_min(eps)
             full = full.float().clamp_min(eps)
+            component_selected[self.names[component_index]] = sel
             if self.composition == "multiply":
                 term_sel = sel if weight == 1.0 else sel.pow(weight)
                 term_full = full if weight == 1.0 else full.pow(weight)
@@ -780,11 +785,20 @@ class ComposedFactorizedRewardCache:
         assert combined_sel is not None and combined_full is not None
         combined_sel = combined_sel.clamp_min(eps)
         combined_full = combined_full.clamp_min(eps)
+        composed_before_power = combined_sel
         if self.power != 1.0:
             combined_sel = combined_sel.pow(self.power).clamp_min(eps)
             combined_full = combined_full.pow(self.power).clamp_min(eps)
         reward_sum = combined_full.sum(dim=1)
-        return combined_sel, reward_sum, (combined_full if include_full else None)
+        selected_full = combined_full if include_full else None
+        if not return_diagnostics:
+            return combined_sel, reward_sum, selected_full
+        diagnostics = {
+            "components": component_selected,
+            "composed_before_power": composed_before_power,
+            "final": combined_sel,
+        }
+        return combined_sel, reward_sum, selected_full, diagnostics
 
 
 class RewardFactorRowReader:

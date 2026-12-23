@@ -257,6 +257,38 @@ def test_composition_matches_reference_and_accepts_dense_components(synthetic, c
     assert "**" in composed.describe()["form"]
 
 
+def test_composed_cache_returns_component_and_stage_diagnostics(synthetic):
+    idx = torch.tensor([3, 0])
+    rows = torch.tensor([[-1, 6], [1, -1]])
+    composed = ComposedFactorizedRewardCache(
+        [("sasrec", synthetic["dirs"]["sasrec"], 1.0),
+         ("interaction", synthetic["dirs"]["interaction"], 2.0)],
+        composition="multiply", power=4.0,
+    )
+
+    selected, _, _, diagnostics = composed.select_candidates(
+        idx, rows, CPU, return_diagnostics=True
+    )
+
+    resolved = torch.where(rows >= 0, rows, synthetic["target_rows"][idx].unsqueeze(1))
+    assert set(diagnostics["components"]) == {"sasrec", "interaction"}
+    assert torch.allclose(
+        diagnostics["components"]["sasrec"],
+        synthetic["sasrec_rows"][idx].gather(1, resolved),
+        rtol=1e-5, atol=1e-7,
+    )
+    assert torch.allclose(
+        diagnostics["components"]["interaction"],
+        synthetic["interaction_rows"][idx].gather(1, resolved),
+        rtol=1e-5, atol=1e-7,
+    )
+    assert torch.allclose(
+        diagnostics["final"], selected, rtol=1e-6, atol=1e-7
+    )
+    expected_final = diagnostics["composed_before_power"].pow(4.0).clamp_min(EPS)
+    assert torch.allclose(diagnostics["final"], expected_final, rtol=1e-6, atol=1e-7)
+
+
 def test_open_reward_cache_dispatches_on_manifest_kind(synthetic):
     assert isinstance(open_reward_cache(synthetic["dirs"]["interaction"]), FactorizedRewardCache)
     assert isinstance(open_reward_cache(synthetic["dense"]["interaction"]), _PrecomputedRewardCache)
