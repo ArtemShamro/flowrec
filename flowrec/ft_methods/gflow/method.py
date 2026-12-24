@@ -291,6 +291,7 @@ class GFlowMethod(FlowRecMethod):
                     candidate_scoring_batch,
                     trajectories,
                     rewards,
+                    history_mask=trajectories.extra.get("history_item_mask"),
                 )
                 sequence_logprobs = (
                     token_logprobs
@@ -342,6 +343,7 @@ class GFlowMethod(FlowRecMethod):
                 if self.cfg.objective == "prefix_ce":
                     child_flows, valid_children = index.child_log_flows(
                         trajectories.candidate_token_ids, full_rewards,
+                        history_mask=trajectories.extra.get("history_item_mask"),
                     )
                     gflow_loss, gflow_metrics = prefix_ce_loss(
                         logits, child_flows, valid_children,
@@ -437,6 +439,85 @@ class GFlowMethod(FlowRecMethod):
             extra=extra,
         )
 
+    def _history_item_mask(
+        self,
+        model: FlowRecModel,
+        batch: Batch,
+        *,
+        device: torch.device,
+    ) -> torch.Tensor | None:
+        """Boolean [B, num_items] mask of each example's observed history.
+
+        Item ids are translated to model semantic rows with the candidate
+        sampler's mapping, the same mapping that already excludes history from
+        the sampled negatives.  The mask is set-valued, so repeated history
+        items count once.
+        """
+        if not self.cfg.history_masking:
+            return None
+        history = batch.get("history_item_ids")
+        if not torch.is_tensor(history):
+            raise ValueError("history_masking requires batch['history_item_ids'].")
+        mapping = getattr(self.candidate_sampler, "item_id_to_semantic_row", None)
+        if not torch.is_tensor(mapping) or mapping.numel() == 0:
+            raise ValueError(
+                "history_masking requires the candidate sampler's item_id_to_semantic_row mapping."
+            )
+        item_semantic_ids = getattr(model, "item_semantic_ids", None)
+        if not torch.is_tensor(item_semantic_ids) or item_semantic_ids.numel() == 0:
+            raise ValueError("history_masking requires model.item_semantic_ids.")
+        n_items = int(item_semantic_ids.size(0))
+        ids = history.to(device=device).long()
+        mask = batch.get("history_mask")
+        if torch.is_tensor(mask):
+            if tuple(mask.shape) != tuple(ids.shape):
+                raise ValueError("history_mask must match history_item_ids.")
+            valid = mask.to(device=device).bool()
+        else:
+            valid = ids.ne(0)
+        mapping = mapping.to(device=device).long()
+        valid = valid & ids.ge(0) & ids.lt(mapping.numel())
+        rows = mapping[ids.clamp(0, mapping.numel() - 1)]
+        valid = valid & rows.ge(0) & rows.lt(n_items)
+        out = torch.zeros((ids.size(0), n_items + 1), dtype=torch.bool, device=device)
+        out.scatter_(
+            1,
+            torch.where(valid, rows, torch.full_like(rows, n_items)).long(),
+            True,
+        )
+        return out[:, :n_items]
+
+    @staticmethod
+    def _select_candidates(
+        cache: Any,
+        indices: torch.Tensor,
+        rows: torch.Tensor,
+        *,
+        device: torch.device,
+        include_full: bool,
+        return_diagnostics: bool,
+        cache_kwargs: Mapping[str, Any],
+    ):
+        """Call a reward cache, tolerating legacy caches without diagnostics."""
+        if not return_diagnostics:
+            return cache.select_candidates(
+                indices, rows, device=device, include_full=include_full, **cache_kwargs
+            )
+        try:
+            result = cache.select_candidates(
+                indices, rows, device=device, include_full=include_full,
+                return_diagnostics=True, **cache_kwargs,
+            )
+        except TypeError as exc:
+            if "return_diagnostics" not in str(exc):
+                raise
+            result = cache.select_candidates(
+                indices, rows, device=device, include_full=include_full, **cache_kwargs
+            )
+        if len(result) == 3:
+            result = (*result, None)
+        return result
+
     def _precomputed_reward_cache_tb_inputs(
         self,
         model: FlowRecModel,
@@ -482,19 +563,36 @@ class GFlowMethod(FlowRecMethod):
 
         device = rows.device
         if full_rewards is None:
-            rewards, reward_sum, full_rewards, reward_diagnostics = cache.select_candidates(
-                indices, rows, device=device, include_full=needs_exact_flows,
-                return_diagnostics=True, **cache_kwargs
+            rewards, reward_sum, full_rewards, reward_diagnostics = self._select_candidates(
+                cache, indices, rows, device=device, include_full=needs_exact_flows,
+                return_diagnostics=True, cache_kwargs=cache_kwargs,
             )
         else:
             rewards = torch.where(rows.ge(0), full_rewards.gather(1, rows.clamp_min(0)), target_rewards)
             # Q-based samplers already requested the full reward matrix. Build
             # the selected-candidate diagnostics with one additional lookup so
             # logging has the same semantics for every sampler.
-            _, _, _, reward_diagnostics = cache.select_candidates(
-                indices, rows, device=device, include_full=False,
-                return_diagnostics=True, **cache_kwargs
+            _, _, _, reward_diagnostics = self._select_candidates(
+                cache, indices, rows, device=device, include_full=False,
+                return_diagnostics=True, cache_kwargs=cache_kwargs,
             )
+        history_mask = None
+        if self.cfg.history_masking and str(self.cfg.objective) in {"db", "prefix_ce"}:
+            if full_rewards is None:
+                raise ValueError("history_masking requires full-catalogue rewards for DB/PrefixCE.")
+            history_mask = self._history_item_mask(model, batch, device=full_rewards.device)
+            if int(history_mask.size(1)) != int(full_rewards.size(1)):
+                raise ValueError(
+                    "History mask and full-catalogue rewards disagree on the item count: "
+                    f"{int(history_mask.size(1))} vs {int(full_rewards.size(1))}."
+                )
+            full_rewards = full_rewards.masked_fill(history_mask, 0.0)
+            if torch.is_tensor(rows):
+                safe_rows = rows.clamp_min(0)
+                selected_history = history_mask.gather(1, safe_rows) & rows.ge(0)
+                rewards = rewards.masked_fill(selected_history, 0.0)
+            reward_sum = full_rewards.sum(dim=1)
+            trajectories.extra["history_item_mask"] = history_mask
         rewards = rewards.to(device=device, dtype=torch.float32).clamp_min(GFLOW_REWARD_EPSILON)
         log_z = reward_sum.to(device=device, dtype=torch.float32).clamp_min(GFLOW_REWARD_EPSILON).log()
         trajectories.extra["reward_cache_active"] = True
@@ -588,6 +686,8 @@ class GFlowMethod(FlowRecMethod):
         batch: Batch,
         trajectories: SemanticTrajectoryBatch,
         rewards: torch.Tensor,
+        *,
+        history_mask: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         candidate_tokens = trajectories.candidate_token_ids
         candidate_mask = trajectories.candidate_token_mask
@@ -606,14 +706,53 @@ class GFlowMethod(FlowRecMethod):
                 "Analytical DB/SubTB flows require full-catalogue cached rewards."
             )
 
-        token_logprobs = self._candidate_token_logprobs(model, batch, trajectories)
         index = self._get_exact_flow_index(model)
+        if history_mask is None:
+            token_logprobs = self._candidate_token_logprobs(model, batch, trajectories)
+        else:
+            logits = model.candidate_token_logits(
+                batch,
+                candidate_token_ids=candidate_tokens,
+                candidate_token_mask=candidate_mask,
+            )
+            _, valid_children = index.child_log_flows(
+                candidate_tokens, full_rewards, history_mask=history_mask,
+            )
+            token_logprobs = self._token_logprobs_from_valid(
+                logits, candidate_tokens, candidate_mask, valid_children,
+            )
         prefix_log_flows = index.prefix_log_flows(
             candidate_tokens,
             full_rewards,
             reward_epsilon=GFLOW_REWARD_EPSILON,
+            history_mask=history_mask,
         ).to(dtype=token_logprobs.dtype)
         return token_logprobs, prefix_log_flows
+
+    @staticmethod
+    def _token_logprobs_from_valid(
+        logits: torch.Tensor,
+        candidate_tokens: torch.Tensor,
+        candidate_mask: torch.Tensor,
+        valid_children: torch.Tensor,
+    ) -> torch.Tensor:
+        """Per-token log-probs normalized over the eligible child actions."""
+        vocab = int(valid_children.size(-1))
+        if int(logits.size(-1)) < vocab:
+            raise ValueError(
+                f"Logits vocabulary {int(logits.size(-1))} is smaller than the catalog vocabulary {vocab}."
+            )
+        scores = logits[..., :vocab].float().masked_fill(~valid_children, -torch.inf)
+        no_valid = ~valid_children.any(dim=-1, keepdim=True)
+        # A prefix with no eligible child cannot occur on an eligible trajectory;
+        # keep the tensor finite so a malformed batch fails loudly later instead
+        # of poisoning the whole loss with NaNs.
+        scores = scores.masked_fill(no_valid, 0.0)
+        log_probs = scores.log_softmax(dim=-1).masked_fill(no_valid, 0.0)
+        token_logprobs = log_probs.gather(
+            -1, candidate_tokens.unsqueeze(-1)
+        ).squeeze(-1)
+        return token_logprobs.masked_fill(~candidate_mask.to(token_logprobs.device).bool(), 0.0)
 
     def _get_exact_flow_index(self, model: FlowRecModel) -> CatalogPrefixFlowIndex:
         if self._exact_flow_index is None:

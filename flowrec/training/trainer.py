@@ -58,6 +58,11 @@ class TrainerConfig:
     # validations and keeps the init as its best checkpoint. Skipped when the
     # trainer state was restored from a checkpoint (resume).
     run_validation_at_start: bool = False
+    # When False, the validation of the start weights still seeds the patience
+    # reference but is not tracked as best_metric and is never saved as
+    # best.pt. The first trained validation then becomes the best candidate
+    # even when it is below the start checkpoint.
+    run_validation_at_start_selects_best: bool = True
 
     # Checkpointing.
     checkpoint_dir: str | Path | None = None
@@ -119,6 +124,10 @@ class TrainerState:
     optimizer_step: int = 0
     best_metric: float | None = None
     best_epoch: int | None = None
+    # Running maximum for early-stopping patience. Usually equal to
+    # best_metric; it can differ when the start validation is excluded from
+    # best-selection but still seeds the stopping reference.
+    stop_metric: float | None = None
     last_monitor_metric: float | None = None
     bad_epochs: int = 0
     should_stop: bool = False
@@ -332,7 +341,11 @@ class Trainer:
             last_val_metrics = self.evaluate(val_loader, stage="val")
             if test_loader is not None:
                 last_test_metrics = self.evaluate(test_loader, stage="test")
-            improved = self._update_best_and_maybe_stop(last_val_metrics, step_scheduler=False)
+            improved = self._update_best_and_maybe_stop(
+                last_val_metrics,
+                step_scheduler=False,
+                select_best=self.cfg.run_validation_at_start_selects_best,
+            )
             record = {
                 "epoch": -1,
                 "global_step": self.state.global_step,
@@ -733,7 +746,11 @@ class Trainer:
             self.scheduler.step()
 
     def _update_best_and_maybe_stop(
-        self, metrics: Mapping[str, float], *, step_scheduler: bool = True
+        self,
+        metrics: Mapping[str, float],
+        *,
+        step_scheduler: bool = True,
+        select_best: bool = True,
     ) -> bool:
         monitor = self.cfg.monitor
         if monitor not in metrics:
@@ -750,15 +767,26 @@ class Trainer:
                 )
 
         current = float(metrics[monitor])
-        best = self.state.best_metric
         previous = self.state.last_monitor_metric
 
-        if best is None:
-            improved = True
-        elif self.cfg.monitor_mode == "min":
-            improved = current < best - self.cfg.min_delta
-        else:
-            improved = current > best + self.cfg.min_delta
+        def better(value: float, reference: float | None) -> bool:
+            if reference is None:
+                return True
+            if self.cfg.monitor_mode == "min":
+                return value < reference - self.cfg.min_delta
+            return value > reference + self.cfg.min_delta
+
+        # Selection best and the early-stopping reference are separate: the
+        # start validation may be excluded from best.pt while still defining
+        # the patience baseline.
+        improved = better(current, self.state.best_metric)
+        if improved and select_best:
+            self.state.best_metric = current
+            self.state.best_epoch = self.state.epoch
+
+        stop_improved = better(current, self.state.stop_metric)
+        if stop_improved:
+            self.state.stop_metric = current
 
         if previous is None:
             trend_improved = True
@@ -767,11 +795,7 @@ class Trainer:
         else:
             trend_improved = current > previous + self.cfg.min_delta
 
-        if improved:
-            self.state.best_metric = current
-            self.state.best_epoch = self.state.epoch
-
-        patience_improved = improved if self.cfg.early_stopping_mode == "best" else trend_improved
+        patience_improved = stop_improved if self.cfg.early_stopping_mode == "best" else trend_improved
         # state.epoch is the 0-based index of the epoch just finished (-1 for
         # the validation of the initial weights).
         min_epochs = int(self.cfg.early_stopping_min_epochs)
@@ -794,7 +818,7 @@ class Trainer:
         ):
             self.state.should_stop = True
 
-        return improved
+        return improved if select_best else False
 
     def _stage_prefix_metrics(
         self,
@@ -957,6 +981,7 @@ def trainer_state_to_dict(state: TrainerState) -> dict[str, Any]:
         "optimizer_step": state.optimizer_step,
         "best_metric": state.best_metric,
         "best_epoch": state.best_epoch,
+        "stop_metric": state.stop_metric,
         "last_monitor_metric": state.last_monitor_metric,
         "bad_epochs": state.bad_epochs,
         "should_stop": state.should_stop,
@@ -971,6 +996,7 @@ def trainer_state_from_dict(data: Mapping[str, Any]) -> TrainerState:
         optimizer_step=int(data.get("optimizer_step", 0)),
         best_metric=data.get("best_metric"),
         best_epoch=data.get("best_epoch"),
+        stop_metric=data.get("stop_metric", data.get("best_metric")),
         last_monitor_metric=data.get("last_monitor_metric"),
         bad_epochs=int(data.get("bad_epochs", 0)),
         should_stop=bool(data.get("should_stop", False)),

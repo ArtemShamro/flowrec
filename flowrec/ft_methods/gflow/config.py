@@ -21,6 +21,11 @@ class GFlowConfig:
 
     objective: GFlowObjective = "tb"
 
+    # DB/PrefixCE only: remove each example's observed history from the
+    # target distribution and from the policy's valid actions, renormalizing
+    # over the remaining catalogue.  The SFT target is unchanged.
+    history_masking: bool = False
+
     sft_weight: float = 1.0
     gflow_weight: float = 1.0
 
@@ -58,6 +63,7 @@ class GFlowConfig:
     def to_dict(self) -> dict[str, Any]:
         return {
             "objective": self.objective,
+            "history_masking": self.history_masking,
             "sft_weight": self.sft_weight,
             "gflow_weight": self.gflow_weight,
             "reward_cache_path": self.reward_cache_path,

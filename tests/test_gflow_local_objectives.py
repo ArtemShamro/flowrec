@@ -93,3 +93,38 @@ def test_tiger_local_objective_uses_existing_sampler_and_factorized_cache(tiny_p
     out = method.compute_loss(model, inputs, step=0)
     out.extra[LOSS_COMPONENTS_KEY]['gflow'].backward()
     assert any(p.grad is not None and p.grad.abs().sum() > 0 for p in model.parameters())
+
+
+@pytest.mark.parametrize('objective', ['db', 'prefix_ce'])
+def test_history_masked_objective_removes_seen_items_and_stays_finite(tiny_problem, objective):
+    from flowrec.ft_methods.gflow.factorized_cache import FactorizedRewardCache
+    from flowrec.ft_methods.sft.config import SFTConfig
+    from flowrec.ft_methods.sft.method import SFTMethod
+    inputs, model, sampler, paths = tiny_problem
+    # The shared tiny batch intentionally has targets inside the history for
+    # some rows; Beauty has none.  Use an eligible history for this test.
+    history = torch.tensor([[1, 2, 3]] * len(inputs['user_ids']))
+    inputs = dict(
+        inputs,
+        history_item_ids=history,
+        history_mask=torch.ones_like(history, dtype=torch.bool),
+        history_token_ids=model.item_semantic_ids[history - 1],
+        history_token_mask=torch.ones(
+            (*history.shape, model.item_semantic_ids.size(-1)), dtype=torch.bool),
+    )
+    assert not (inputs['target_item_ids'][:, None] == history).any()
+    method = GFlowMethod(
+        GFlowConfig(objective=objective, reward_cache_path='unused', history_masking=True),
+        candidate_sampler=sampler,
+        sft_method=SFTMethod(SFTConfig(
+            compute_train_metrics=False, compute_eval_metrics=False)),
+    )
+    method._reward_cache = FactorizedRewardCache(paths['sasrec'])
+    out = method.compute_loss(model, inputs, step=0)
+    loss = out.extra[LOSS_COMPONENTS_KEY]['gflow']
+    assert torch.isfinite(loss)
+    trajectories = out.extra['trajectories']
+    assert trajectories.extra['history_item_mask'].any()
+    assert trajectories.extra['history_item_mask'].shape[1] == model.item_semantic_ids.shape[0]
+    loss.backward()
+    assert any(p.grad is not None and p.grad.abs().sum() > 0 for p in model.parameters())

@@ -184,6 +184,43 @@ class TestValidationAtStart:
         assert scheduler.last_epoch == 1
 
 
+class TestStartValidationNotBest:
+    def test_first_trained_epoch_is_best_and_start_is_not_saved(self, tmp_path: Path) -> None:
+        method = _ScriptedMethod([0.5, 0.4, 0.3])
+        trainer = _trainer(
+            tmp_path, method,
+            run_validation_at_start_selects_best=False,
+            validate_every_epochs=1, early_stopping_patience=None, max_epochs=2,
+        )
+        fit = trainer.fit(_loader(), _loader(1))
+
+        assert fit.state.best_metric == pytest.approx(0.4)
+        assert fit.state.best_epoch == 0
+        # The start validation still seeds the stopping reference.
+        assert fit.state.stop_metric == pytest.approx(0.5)
+        assert fit.state.history[0]["epoch"] == -1
+        assert fit.best_checkpoint_path is not None
+        payload = torch.load(fit.best_checkpoint_path, map_location="cpu")
+        assert float(payload["model_state_dict"]["weight"]) != 0.0
+
+    def test_start_validation_still_seeds_patience(self, tmp_path: Path) -> None:
+        # init 0.5, every trained epoch 0.4, warm-up 10, patience 5.
+        method = _ScriptedMethod([0.5, 0.4])
+        trainer = _trainer(
+            tmp_path, method,
+            run_validation_at_start_selects_best=False,
+            validate_every_epochs=1, early_stopping_patience=5,
+            early_stopping_min_epochs=10,
+        )
+        fit = trainer.fit(_loader(), _loader(1))
+
+        assert fit.state.best_metric == pytest.approx(0.4)
+        assert fit.state.best_epoch == 0
+        assert fit.state.stop_metric == pytest.approx(0.5)
+        assert fit.state.should_stop is True
+        assert fit.state.epoch + 1 == 15
+
+
 class TestEarlyStoppingWarmup:
     """early_stopping_min_epochs: the first epochs never count towards
     patience (a run may not be judged before e.g. its curriculum has ended)."""

@@ -599,7 +599,10 @@ class FactorizedRewardCache:
         *,
         include_full: bool = False,
         prepared: Mapping[str, Any] | None = None,
-    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]:
+        return_diagnostics: bool = False,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None] | tuple[
+        torch.Tensor, torch.Tensor, torch.Tensor | None, dict[str, Any]
+    ]:
         idx = self._checked_indices(indices) if prepared is None else self._checked_prepared(indices, prepared)
         device = torch.device(device)
         rows = candidate_rows.detach().long()
@@ -622,7 +625,16 @@ class FactorizedRewardCache:
         full = self._transform_rewards(self._component_rows(idx, device, prepared))
         selected = full.gather(1, rows)
         reward_sum = full.sum(dim=1)
-        return selected, reward_sum, (full if include_full else None)
+        result = (selected, reward_sum, (full if include_full else None))
+        if not return_diagnostics:
+            return result
+        # A single component cache has no per-component breakdown; mirror the
+        # composed cache's diagnostics contract for callers that request it.
+        return (*result, {
+            "components": {},
+            "composed_before_power": selected,
+            "final": selected,
+        })
 
 
 # --------------------------------------------------------------------------- #

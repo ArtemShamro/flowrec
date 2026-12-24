@@ -61,6 +61,24 @@ class CatalogPrefixFlowIndex:
             self._device_cache[device] = cached
         return cached
 
+    def _sorted_history(
+        self,
+        history_mask: torch.Tensor | None,
+        bsz: int,
+        device: torch.device,
+        perm: torch.Tensor,
+    ) -> torch.Tensor | None:
+        """Put a [B, num_items] item-row mask into the index's sorted order."""
+        if history_mask is None:
+            return None
+        if history_mask.ndim != 2 or int(history_mask.size(0)) != bsz:
+            raise ValueError("history_mask must have shape [B, num_items].")
+        if int(history_mask.size(1)) != self.num_items:
+            raise ValueError(
+                f"history_mask has {int(history_mask.size(1))} items; catalog has {self.num_items}."
+            )
+        return history_mask.detach().to(device=device).bool().index_select(1, perm)
+
     @torch.no_grad()
     def prefix_log_flows(
         self,
@@ -68,8 +86,15 @@ class CatalogPrefixFlowIndex:
         dense_rewards: torch.Tensor,
         *,
         reward_epsilon: float,
+        history_mask: torch.Tensor | None = None,
     ) -> torch.Tensor:
-        """Exact log F for all prefix depths. [B, M, L] tokens -> [B, M, L+1] log flows."""
+        """Exact log F for all prefix depths. [B, M, L] tokens -> [B, M, L+1] log flows.
+
+        ``history_mask`` is an optional boolean [B, num_items] matrix in the
+        same item-row order as ``dense_rewards``.  Masked items are removed
+        from the flows, so the root flow is the eligible mass (the target
+        distribution is renormalized over items not in the example's history).
+        """
         if candidate_tokens.ndim != 3:
             raise ValueError("candidate_tokens must have shape [B, M, L].")
         if candidate_tokens.size(-1) != self.sid_len:
@@ -79,8 +104,11 @@ class CatalogPrefixFlowIndex:
         device = candidate_tokens.device
         perm, sorted_keys = self._tensors_on(device)
         bsz, num_cands, _ = candidate_tokens.shape
+        sorted_history = self._sorted_history(history_mask, bsz, device, perm)
 
         sorted_rewards = dense_rewards.float().index_select(1, perm)
+        if sorted_history is not None:
+            sorted_rewards = sorted_rewards.masked_fill(sorted_history, 0.0)
         csum = torch.cat(
             [
                 torch.zeros((bsz, 1), device=device, dtype=torch.float64),
@@ -104,12 +132,20 @@ class CatalogPrefixFlowIndex:
 
     @torch.no_grad()
     def child_log_flows(
-        self, candidate_tokens: torch.Tensor, dense_rewards: torch.Tensor,
+        self,
+        candidate_tokens: torch.Tensor,
+        dense_rewards: torch.Tensor,
+        *,
+        history_mask: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        """All child log-flows and catalog-valid actions, both [B, N, L, V].
+        """All child log-flows and valid actions, both [B, N, L, V].
 
-        V covers catalog token IDs. Structural validity is independent of
-        reward mass: a legal zero-reward child still belongs to the softmax.
+        V covers catalog token IDs. Without ``history_mask`` validity is
+        structural (a legal zero-reward child still belongs to the softmax).
+        With it, actions whose every descendant item is in the example's
+        history are invalid too; the caller can therefore normalize the
+        policy over the eligible children exactly like Danil's EligibleTrie.
+        Masked items are also removed from the target flows.
         """
         if candidate_tokens.ndim != 3 or candidate_tokens.size(-1) != self.sid_len:
             raise ValueError("candidate_tokens must have shape [B, N, sid_len].")
@@ -121,11 +157,14 @@ class CatalogPrefixFlowIndex:
         if not bool((torch.isfinite(rewards) & rewards.ge(0)).all()):
             raise ValueError("Dense rewards must be finite and nonnegative.")
         perm, sorted_keys = self._tensors_on(device)
+        sorted_history = self._sorted_history(history_mask, bsz, device, perm)
         groups = self._child_group_cache.get(device)
         if groups is None:
             groups = [torch.unique_consecutive(keys, return_inverse=True) for keys in sorted_keys]
             self._child_group_cache[device] = groups
         sorted_rewards = rewards[:, perm]
+        if sorted_history is not None:
+            sorted_rewards = sorted_rewards.masked_fill(sorted_history, 0.0)
         flat = candidate_tokens.reshape(-1, self.sid_len).long()
         children = torch.arange(1, self.vocab_size + 1, device=device)
         flows, masks = [], []
@@ -141,6 +180,16 @@ class CatalogPrefixFlowIndex:
             positions = torch.searchsorted(edge_keys, keys).reshape(bsz, -1)
             safe_positions = positions.clamp_max(edge_keys.numel() - 1)
             valid = positions.lt(edge_keys.numel()) & edge_keys[safe_positions].eq(keys.reshape(bsz, -1))
+            if sorted_history is not None:
+                # A branch is eligible when at least one item below it is not
+                # in this example's history.  item_groups maps sorted items to
+                # their edge; the history mask is set-valued (unique items).
+                edge_counts = torch.bincount(
+                    item_groups, minlength=int(edge_keys.numel())
+                ).to(device=device)
+                used = rewards.new_zeros((bsz, edge_keys.numel()))
+                used.scatter_add_(1, item_groups.expand(bsz, -1), sorted_history.double())
+                valid = valid & (edge_counts[safe_positions] > used.gather(1, safe_positions))
             flow = edge_flows.gather(1, safe_positions).masked_fill(~valid, 0)
             flows.append(flow.reshape(bsz, count, self.vocab_size).float().log())
             masks.append(valid.reshape(bsz, count, self.vocab_size))
