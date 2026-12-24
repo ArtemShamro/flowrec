@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "series_name": "04-sasrec-sigmoid",
+  "series_name": "04-sasrec-sigmoid-nohist",
   "description": "Declarative exp1 sweep using Danil-compatible sigmoid SASRec rewards and log-space geometric composition.",
   "dataset": [
     "beauty"

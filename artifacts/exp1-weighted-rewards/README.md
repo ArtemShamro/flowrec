@@ -50,25 +50,31 @@ objective, and seed, for example
   batch.
 - Objective: PrefixCE, TB, or DB, SFT + GFlow, target gradient ratio rho = 1.0, calibration
   batches 5, calibration seed 1234, calibration epsilon 1e-12.
+- For DB and PrefixCE the GFlow target and the policy softmax exclude the
+  example's observed history and renormalize over the remaining catalogue
+  (Danil's eligible-mask / EligibleTrie); the SFT target is unchanged.
 - Sampler: SASRec curriculum, 10 epochs of the fine-tuning examples,
   K = 3 negatives, temperature 1.0.
 - Schedule from `configs/exp2-tuned-params/finetune_base_matched.json`: lr
   5e-5, weight decay 0.01, effective batch 2048 (32 × 64), max epochs 500,
   validation every epoch, monitor `val/sft/ndcg@5` (maximize), patience 5 after a
-  10-epoch warmup, initial validation enabled, max grad norm 0.5, fp16 AMP.
+  10-epoch warmup, start validation enabled for the patience reference (it is
+  not a best.pt candidate), max grad norm 0.5, fp16 AMP.
 - Final evaluation: the existing constrained beam evaluation on validation and
   test with 20 beams and k ∈ {5, 10, 20}. Test metrics never select a
   checkpoint. Comet is disabled.
-- Every run starts from the same dataset-specific exp2 initial TIGER
+- Every run starts from the same dataset-specific exp2 SFT-finetuned TIGER
   checkpoint. A run is never initialized from another grid point.
 
 The fixed protocol and the Beauty dataset template are in `base_config.json`.
 The Danil-compatible reward protocol is recorded explicitly as
 `task01.reward_protocol = danil_sigmoid_log_composition`, with
 `task01.sasrec_transform = sigmoid` and `task01.reward_tau = 8`.
-Validation NDCG is used for checkpoint selection and early stopping. Only the
-best model is written (`best.pt`); final metrics are evaluated after reloading
-that checkpoint. The 15 grid rows are in `sweep.json`. `run.py` resolves one complete
+Validation NDCG is used for checkpoint selection and early stopping. The start
+checkpoint's validation seeds patience only and is not a best.pt candidate;
+only trained epochs are eligible. Only the best trained model is written
+(`best.pt`); final metrics are evaluated after reloading that checkpoint. The
+15 grid rows are in `sweep.json`. `run.py` resolves one complete
 configuration in memory and stores it in the run's `input_config.json` and
 `resolved_config.json`.
 
@@ -88,8 +94,8 @@ configuration in memory and stores it in the run's `input_config.json` and
 
 ## Status and preflight
 
-The grid uses Beauty; it uses the Beauty initial
-TIGER/SASRec checkpoints.
+The grid uses Beauty; it uses the Beauty SFT-finetuned TIGER and initial
+SASRec checkpoints.
 
 Run this before submitting anything:
 
@@ -137,7 +143,7 @@ python run.py --index 2 --mode train --device cuda --tag local-test
 
 `run.py` writes to `runs/<series_name>/<run_id>/<tag>/`. The tag must be unique; an existing
 directory is rejected rather than overwritten. `--mode train` builds the
-per-run reward cache, calibrates the GFlow weight once at the init checkpoint,
+per-run reward cache, calibrates the GFlow weight once at the start checkpoint,
 fine-tunes while saving the best validation checkpoint, reloads that checkpoint,
 and writes validation/test beam-20 metrics from it. A full run can take a long
 time; do not split it into segments.
@@ -190,7 +196,7 @@ and resources. The agent does not submit jobs.
 `scripts/gflow_full_catalog_one_prefix_probe.py` for the first training example
 (`task01.probe_example_index = 0`) with the run's actual mixed reward:
 1000 steps, evaluation every 100 steps, score/train chunks of 32, and the
-selected DB objective, using the init checkpoint. PrefixCE is not supported by
+selected DB objective, using the start checkpoint. PrefixCE is not supported by
 the standalone probe script. Outputs go to `runs/<series_name>/<run_id>/<tag>/probe/`.
 
 The run also writes `probe_selection.json` with the selected train split,
@@ -222,12 +228,12 @@ Each training run writes:
 
 - `input_config.json` — resolved absolute-path input config.
 - `provenance.json` — git commit, SHA-256 of input assets/config/scripts, and GPU.
-- `baseline_metrics.json` — initial TIGER and frozen SASRec validation/test metrics.
+- `baseline_metrics.json` — start SFT-finetuned TIGER and frozen SASRec validation/test metrics.
 - `calibration.json` — the chosen GFlow weight and gradient statistics.
 - `resolved_config.json` — config, trainer, GFlow, calibration, sanity checks, and baselines.
 - `training_history.json` — per-epoch history.
 - `checkpoints/best.pt` — best validation checkpoint; `last.pt` is not written.
-- `final_metrics.json` — selected TIGER validation/test HR, NDCG, Coverage, ARP at k=5/10/20, plus the initial TIGER and SASRec baselines.
+- `final_metrics.json` — selected TIGER validation/test HR, NDCG, Coverage, ARP at k=5/10/20, plus the start SFT-finetuned TIGER and SASRec baselines.
 - `result.json` — completion marker with the selected best checkpoint and metrics.
 - `training_log.jsonl` — existing JSONL experiment log.
 

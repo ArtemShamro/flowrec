@@ -78,7 +78,7 @@
         "top_k": 20,
         "layer_norm_eps": 1e-06,
         "initializer_range": 0.02,
-        "checkpoint_path": "checkpoints/exp2/loo_split/initial/tiger/beauty/best.pt"
+        "checkpoint_path": "checkpoints/exp2/loo_split/sft-finetuned/tiger/beauty/best.pt"
       },
       "method": {
         "name": "gflow",

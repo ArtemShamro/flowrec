@@ -657,6 +657,7 @@ def main():
         generation_num_return_sequences=val_beams,
         generation_constrain_valid_sequences=True)
     gf = base.GFlowConfig(objective=str(t['objective']), sft_weight=1.0, gflow_weight=1.0,
+        history_masking=str(t['objective']) in {'db', 'prefix_ce'},
         reward_cache_path=str(cache), reward_cache_power=float(t['reward_power']),
         tb_loss_weighting='uniform', candidate_sampler='sasrec',
         num_negative_samples=int(t['num_negatives']),
@@ -684,6 +685,7 @@ def main():
         early_stopping_min_epochs=int(schedule['early_stopping_min_epochs']),
         early_stopping_mode='best',
         run_validation_at_start=bool(schedule['run_validation_at_start']),
+        run_validation_at_start_selects_best=False,
         save_best=bool(schedule.get('save_best', False)),
         save_last=bool(schedule.get('save_last', False)), checkpoint_dir=checkpoint_dir)
     if batching.get('val_sample_fraction') is not None:

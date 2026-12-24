@@ -38,7 +38,7 @@ def build_template(dataset, year, protocol):
         train_batch_size=int(batching['batch_size']), batch_size=int(batching['batch_size']),
         validation_batch_size=int(batching['val_batch_size']), num_workers=4,
         persistent_workers=True)
-    checkpoint = f'checkpoints/exp2/loo_split/initial/tiger/{dataset}/best.pt'
+    checkpoint = f'checkpoints/exp2/loo_split/sft-finetuned/tiger/{dataset}/best.pt'
     teacher = f'checkpoints/exp2/loo_split/initial/sasrec/{dataset}/best.pt'
     config['method'] = dict(
         name='gflow', reward_model='mixed', reward_epsilon=1e-6,
