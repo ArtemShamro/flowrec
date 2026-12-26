@@ -1,226 +1,209 @@
 {
-  "version": 1,
-  "description": "EXP1 weighted-rewards protocol and dataset templates",
-  "weights_order": [
-    "sasrec",
-    "novelty"
-  ],
-  "objectives": [
-    "prefix_ce",
-    "tb",
-    "db"
-  ],
-  "seeds": [
-    42
-  ],
-  "reward_functions": [
-    "multiply"
-  ],
-  "reward_powers": [
-    8.0
-  ],
-  "sasrec_transform": "sigmoid",
-  "reward_tau": 8.0,
-  "reward_protocol": "danil_sigmoid_log_composition",
-  "templates": {
-    "beauty": {
-      "experiment_name": "beauty_template",
-      "seed": 42,
-      "comet": {
-        "enabled": false,
-        "project_name": "flowrec-exp1-weighted-rewards"
+  "version": 2,
+  "description": "EXP1 fixed base configuration (Beauty, TIGER, SASRec sigmoid rewards).",
+  "config": {
+    "seed": 42,
+    "comet": {
+      "enabled": false,
+      "project_name": "flowrec-exp1-weighted-rewards"
+    },
+    "data": {
+      "reviews_path": "data/raw/dataframe_format/reviews_beauty_2014.parquet",
+      "metadata_path": "data/raw/dataframe_format/meta_beauty_2014.parquet",
+      "semantic_id_path": "datasets/semantic_ids/exp2-tuned-params/beauty/semantic_ids.json"
+    },
+    "dataset": {
+      "num_codebooks": 4,
+      "max_sequence_length": 20,
+      "max_history_len": 20,
+      "min_user_interactions": 5,
+      "min_item_interactions": 5,
+      "item_key": "asin",
+      "split_strategy": "leave_one_out",
+      "train_all_prefixes": true,
+      "train_target_policy": "all",
+      "history_padding": "left",
+      "filter_cold_items_after_split": false,
+      "offset_semantic_ids_by_one": true,
+      "drop_items_missing_semantic_id": true,
+      "use_verified_only": false,
+      "positive_criterion": "verified_purchase == True"
+    },
+    "dataloader": {
+      "train_batch_size": 32,
+      "validation_batch_size": 64,
+      "num_workers": 4,
+      "persistent_workers": true,
+      "pin_memory": true,
+      "train_drop_last": false,
+      "batch_size": 32
+    },
+    "model": {
+      "embedding_dim": 128,
+      "codebook_size": 256,
+      "num_positions": 20,
+      "use_user_token": false,
+      "user_ids_count": 0,
+      "num_heads": 6,
+      "num_encoder_layers": 2,
+      "num_decoder_layers": 2,
+      "dim_feedforward": 512,
+      "d_kv": 32,
+      "dropout": 0.1,
+      "activation": "relu",
+      "num_beams": 20,
+      "top_k": 20,
+      "layer_norm_eps": 1e-06,
+      "initializer_range": 0.02,
+      "checkpoint_path": "checkpoints/exp2/loo_split/sft-finetuned/tiger/beauty/best.pt"
+    },
+    "method": {
+      "name": "gflow",
+      "reward_model": "mixed",
+      "reward_epsilon": 1e-06,
+      "reward": {
+        "normalize": "none",
+        "components": [
+          {
+            "name": "sasrec",
+            "weight": "${task01.weights.0}",
+            "normalize": "none",
+            "reward": {
+              "transform": "sigmoid",
+              "temperature": 1.0,
+              "score_shift": 0.0,
+              "reward_scale": 1.0,
+              "reward_epsilon": 1e-06
+            }
+          },
+          {
+            "name": "novelty",
+            "weight": "${task01.weights.1}",
+            "normalize": "none",
+            "reward": {
+              "delta": 1.0,
+              "normalization": "minmax",
+              "reward_epsilon": 1e-06
+            }
+          }
+        ],
+        "composition": "multiply",
+        "power": 8.0
       },
-      "data": {
-        "reviews_path": "data/raw/dataframe_format/reviews_beauty_2014.parquet",
-        "metadata_path": "data/raw/dataframe_format/meta_beauty_2014.parquet",
-        "semantic_id_path": "datasets/semantic_ids/exp2-tuned-params/beauty/semantic_ids.json"
+      "sasrec": {
+        "checkpoint_path": "checkpoints/exp2/loo_split/initial/sasrec/beauty/best.pt"
       },
-      "dataset": {
-        "num_codebooks": 4,
-        "max_sequence_length": 20,
-        "max_history_len": 20,
-        "min_user_interactions": 5,
-        "min_item_interactions": 5,
-        "item_key": "asin",
-        "split_strategy": "leave_one_out",
-        "train_all_prefixes": true,
-        "train_target_policy": "all",
-        "history_padding": "left",
-        "filter_cold_items_after_split": false,
-        "offset_semantic_ids_by_one": true,
-        "drop_items_missing_semantic_id": true,
-        "use_verified_only": false,
-        "positive_criterion": "verified_purchase == True"
-      },
-      "dataloader": {
-        "train_batch_size": 32,
-        "validation_batch_size": 64,
-        "num_workers": 4,
-        "persistent_workers": true,
-        "pin_memory": true,
-        "train_drop_last": false,
-        "batch_size": 32
-      },
-      "model": {
-        "embedding_dim": 128,
-        "codebook_size": 256,
-        "num_positions": 20,
-        "use_user_token": false,
-        "user_ids_count": 0,
-        "num_heads": 6,
-        "num_encoder_layers": 2,
-        "num_decoder_layers": 2,
-        "dim_feedforward": 512,
-        "d_kv": 32,
-        "dropout": 0.1,
-        "activation": "relu",
-        "num_beams": 20,
-        "top_k": 20,
-        "layer_norm_eps": 1e-06,
-        "initializer_range": 0.02,
-        "checkpoint_path": "checkpoints/exp2/loo_split/sft-finetuned/tiger/beauty/best.pt"
-      },
-      "method": {
-        "name": "gflow",
-        "reward_model": "mixed",
-        "reward_epsilon": 1e-06,
-        "reward": {
-          "normalize": "none",
-          "components": []
-        },
-        "sasrec": {
-          "checkpoint_path": "checkpoints/exp2/loo_split/initial/sasrec/beauty/best.pt"
-        }
-      },
-      "training": {
-        "max_epochs": 500,
-        "max_steps": null,
-        "validate_every_epochs": 1,
-        "validate_every_steps": null,
-        "gradient_accumulation_steps": 64,
-        "max_grad_norm": 0.5,
-        "use_amp": true,
-        "amp_dtype": "float16",
-        "log_every_steps": 200,
-        "progress_bar": false,
-        "run_validation_at_start": true,
-        "save_best": true,
-        "save_last": false,
-        "save_every_epochs": null,
-        "monitor": "val/sft/ndcg@5",
-        "monitor_mode": "max",
-        "early_stopping_patience": 5,
-        "early_stopping_min_epochs": 10,
-        "early_stopping_mode": "best",
-        "min_delta": 0,
-        "scheduler_step_on": "none",
-        "val_sample_fraction": null,
-        "val_sample_resample": false,
+      "sft": {
+        "name": "sft",
+        "compute_train_metrics": false,
+        "compute_eval_metrics": true,
+        "compute_token_metrics": true,
+        "compute_item_metrics": false,
         "evaluate_generation": true,
-        "generation_constrain_valid_sequences": true,
-        "generation_num_beams": 5,
-        "generation_num_return_sequences": 5,
         "generation_topk": [
           5
         ],
-        "test_evaluate_generation": true,
-        "test_generation_num_beams": 20,
-        "test_generation_num_return_sequences": 20,
-        "test_generation_topk": [
+        "generation_num_beams": 5,
+        "generation_num_return_sequences": 5,
+        "generation_constrain_valid_sequences": true,
+        "generation_exclude_seen_items": false
+      },
+      "gflow": {
+        "objective": "prefix_ce",
+        "history_masking": true,
+        "sft_weight": 1.0,
+        "gflow_weight": 1.0,
+        "tb_loss_weighting": "uniform",
+        "candidate_sampler": "sasrec"
+      }
+    },
+    "training": {
+      "max_epochs": 500,
+      "max_steps": null,
+      "validate_every_epochs": 1,
+      "validate_every_steps": null,
+      "gradient_accumulation_steps": 64,
+      "max_grad_norm": 0.5,
+      "use_amp": true,
+      "amp_dtype": "float16",
+      "log_every_steps": 200,
+      "progress_bar": true,
+      "run_validation_at_start": true,
+      "save_best": true,
+      "save_last": false,
+      "save_every_epochs": null,
+      "monitor": "val/sft/ndcg@5",
+      "monitor_mode": "max",
+      "early_stopping_patience": 5,
+      "early_stopping_min_epochs": 10,
+      "early_stopping_mode": "best",
+      "min_delta": 0,
+      "scheduler_step_on": "none",
+      "val_sample_fraction": null,
+      "val_sample_resample": false,
+      "run_validation_at_start_selects_best": false
+    },
+    "optimizer": {
+      "lr": 5e-05,
+      "weight_decay": 0.01,
+      "betas": [
+        0.9,
+        0.999
+      ],
+      "eps": 1e-08
+    },
+    "scheduler": null,
+    "task01": {
+      "dataset": "beauty",
+      "source_config": "configs/exp2-tuned-params/tiger_beauty_sft.json",
+      "source_protocol": "configs/exp2-tuned-params/finetune_base_matched.json",
+      "weights": [
+        0.5,
+        0.5
+      ],
+      "reward_protocol": "danil_sigmoid_log_composition",
+      "sampler": {
+        "mode": "curriculum",
+        "num_negatives": 3,
+        "include_positive": true,
+        "exclude_history": true,
+        "temperature": 1.0,
+        "curriculum_epochs": 10
+      },
+      "calibration": {
+        "rho": 1.0,
+        "batches": 5,
+        "seed": 1234,
+        "eps": 1e-12
+      },
+      "cache": {
+        "batch_size": 32,
+        "dtype": "float32",
+        "hidden_dtype": "float16",
+        "verify_batches": 1,
+        "num_workers": 0,
+        "split": "train"
+      },
+      "probe": {
+        "example_index": 0,
+        "chunk_size": 32,
+        "eval_every": 100,
+        "steps": 1000,
+        "store_power_sums": 1,
+        "shard_size_examples": 256
+      },
+      "sanity": {
+        "nll_threshold": 6.0,
+        "teacher_ndcg_threshold": 0.02,
+        "teacher_batches": 3
+      },
+      "evaluation": {
+        "test_ks": [
           5,
           10,
           20
-        ]
-      },
-      "optimizer": {
-        "lr": 5e-05,
-        "weight_decay": 0.01,
-        "betas": [
-          0.9,
-          0.999
         ],
-        "eps": 1e-08
-      },
-      "scheduler": null,
-      "task01": {
-        "dataset": "beauty",
-        "series_name": "04-sasrec-sigmoid",
-        "source_config": "configs/exp2-tuned-params/tiger_beauty_sft.json",
-        "source_protocol": "configs/exp2-tuned-params/finetune_base_matched.json",
-        "weights": [
-          0.0,
-          0.0
-        ],
-        "reward_function": "multiply",
-        "reward_power": 8.0,
-        "sasrec_transform": "sigmoid",
-        "reward_tau": 8.0,
-        "reward_protocol": "danil_sigmoid_log_composition",
-        "schedule": {
-          "lr": 5e-05,
-          "weight_decay": 0.01,
-          "effective_batch": 2048,
-          "max_epochs": 500,
-          "validate_every": 1,
-          "patience": 5,
-          "early_stopping_min_epochs": 10,
-          "max_grad_norm": 0.5,
-          "amp_dtype": "float16",
-          "run_validation_at_start": true,
-          "monitor": "val/sft/ndcg@5",
-          "val_num_beams": 5,
-          "eval_num_beams": 20,
-          "test_ks": [
-            5,
-            10,
-            20
-          ],
-          "seeds_sft_only": [
-            42
-          ],
-          "seed_gflow": 42,
-          "gflow_curriculum_epochs": 10,
-          "gflow_curriculum_note": "GFlow arms only: the easy->hard negative-sampling ramp lasts 10 EPOCHS of the fine-tuning examples (--curriculum-epochs), the length it had in the first yambda_50m sweep (3000 micro-steps = ~11 epochs of the last-8 subset). Kept in micro-steps it would shrink to <1 epoch on the full layout and change with the micro-batch.",
-          "monitor_mode": "max",
-          "save_best": true,
-          "save_last": false
-        },
-        "batching": {
-          "base_sft_data": "all prefixes of the full user history: train_target_policy all, max_history_len 20 (131,413 train examples)",
-          "train_last_n": 0,
-          "train_random_n": 0,
-          "batch_size": 32,
-          "grad_accum": 64,
-          "val_batch_size": 64,
-          "test_batch_size": 64,
-          "val_sample_fraction": null,
-          "val_sample_resample": false
-        },
-        "objective": "prefix_ce",
-        "seeds": [
-          42
-        ],
-        "objectives": [
-          "prefix_ce",
-          "tb",
-          "db"
-        ],
-        "save_best": true,
-        "save_last": false,
-        "rho": 1.0,
-        "num_negatives": 3,
-        "calibration_batches": 5,
-        "calibration_seed": 1234,
-        "calibration_eps": 1e-12,
-        "cache_dtype": "float32",
-        "cache_batch_size": 32,
-        "probe_example_index": 0,
-        "probe_chunk_size": 32,
-        "probe_eval_every": 100,
-        "probe_steps": 1000,
-        "sanity_nll_threshold": 6.0,
-        "teacher_ndcg_threshold": 0.02,
-        "teacher_sanity_batches": 3
+        "num_beams": 20
       }
     }
   }

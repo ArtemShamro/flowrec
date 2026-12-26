@@ -6,8 +6,7 @@
 #SBATCH --cpus-per-task=8
 #SBATCH --gpus=1
 #SBATCH --constraint="type_a|type_b|type_c"
-#SBATCH --time=24:00:00
-#SBATCH --mem=64G
+#SBATCH --time=03:00:00
 #SBATCH --output=artifacts/mogfn-fixed-repro/logs/run_fixed_%A_%a.out
 #SBATCH --error=artifacts/mogfn-fixed-repro/logs/run_fixed_%A_%a.err
 

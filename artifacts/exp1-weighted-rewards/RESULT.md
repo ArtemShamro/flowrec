@@ -18,7 +18,10 @@ artifacts/<experiment>/runs/<series_name>/results.ipynb
 
 The notebook must read:
 
-- `sweep_<series_name>.json` as the source of the expected grid;
+- `grid_<series_name>.json` as the locked derived grid (`rows` with `index`,
+  `run_id`, and mapped `columns`);
+- `sweep_<series_name>.json` for the sweep declaration and its `columns`
+  mapping when labels are needed;
 - each completed run's `result.json`;
 - `baseline_metrics.json` or the equivalent baseline record embedded in
   `result.json`;
@@ -44,12 +47,13 @@ SASREC = True
 
 The loading section must:
 
-1. read `series_name` and the sweep axes;
-2. calculate the expected number of grid points;
+1. read `series_name` and the locked `grid_<series_name>.json` rows;
+2. count the expected number of grid points from those rows;
 3. count completed, incomplete, failed, and skipped runs;
 4. validate that every loaded run belongs to the requested dataset and series;
-5. validate the run ID against the actual sweep dimensions, including reward
-   weights, reward function, reward power, objective, and seed when present;
+5. validate the run ID against the grid snapshot and its `run_id_template`/
+   mapped `columns` (the concrete column names are data, not hardcoded in the
+   report);
 6. print or display the list of missing run IDs when the sweep is incomplete.
 
 The report must state the aggregation unit. For multi-seed experiments, all
@@ -68,7 +72,7 @@ Display a compact coverage table containing at least:
 | --- | --- |
 | Series | `series_name` |
 | Dataset(s) | Dataset represented by the notebook |
-| Expected runs | Cartesian-product size from the sweep |
+| Expected runs | Number of rows in the locked grid snapshot |
 | Completed runs | Number of usable `result.json` files |
 | Incomplete/failed runs | Count and, if non-zero, run IDs |
 | Seeds | Sorted list of observed seeds |

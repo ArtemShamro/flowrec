@@ -8,7 +8,7 @@ from pathlib import Path
 
 PACKAGE = Path(__file__).resolve().parent
 sys.path.insert(0, str(PACKAGE))
-from run import expand_sweep_spec, sweep_series_name  # noqa: E402
+from config_engine import read, validate_series_name  # noqa: E402
 CORE_FIELDS = [
     "dataset", "series_name", "relevance_weight", "novelty_weight", "reward_function", "reward_power",
     "seed", "run_id", "tag", "kind",
@@ -20,35 +20,37 @@ PROBE_FIELDS = (
 )
 
 
-def read(path):
-    return json.loads(path.read_text(encoding="utf-8"))
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=PACKAGE / "results_summary.csv")
     parser.add_argument("--completed-only", action="store_true")
     args = parser.parse_args()
 
-    sweep_spec = read(PACKAGE / "sweep.json")
-    series_name = sweep_series_name(sweep_spec)
-    sweep = {entry["run_id"]: entry
-             for entry in expand_sweep_spec(sweep_spec)}
+    sweep = read(PACKAGE / "sweep.json")
+    series_name = validate_series_name(sweep.get("series_name"))
+    grid_path = PACKAGE / "runs" / series_name / f"grid_{series_name}.json"
+    if not grid_path.is_file():
+        raise SystemExit(
+            f"No grid snapshot at {grid_path}. The snapshot is created by "
+            "run.py --mode validate/train; do not regenerate it from a changed sweep."
+        )
+    grid = read(grid_path)
+    rows_by_id = {entry["run_id"]: entry for entry in grid["rows"]}
     rows = []
     runs_root = PACKAGE / "runs" / series_name
     for run_dir in sorted(runs_root.glob("*/*")):
         if not run_dir.is_dir():
             continue
         run_id = run_dir.parent.name
-        entry = sweep.get(run_id, {})
-        weights = entry.get("weights", [None, None])
+        entry = rows_by_id.get(run_id, {})
+        columns = entry.get("columns", {})
         row = {
-            "dataset": entry.get("dataset", run_id.split("_rel")[0]),
-            "relevance_weight": weights[0],
-            "novelty_weight": weights[1],
-            "reward_function": entry.get("reward_function"),
-            "reward_power": entry.get("reward_power"),
-            "seed": entry.get("seed"),
+            "dataset": columns.get("dataset", run_id.split("_rel")[0]),
+            "relevance_weight": columns.get("relevance_weight"),
+            "novelty_weight": columns.get("novelty_weight"),
+            "reward_function": columns.get("reward_function"),
+            "reward_power": columns.get("reward_power"),
+            "seed": columns.get("seed"),
             "series_name": series_name,
             "run_id": run_id,
             "tag": run_dir.name,

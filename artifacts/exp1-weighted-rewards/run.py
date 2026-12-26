@@ -7,7 +7,6 @@ import json
 import math
 import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import sys
@@ -15,55 +14,65 @@ import time
 
 PACKAGE = Path(__file__).resolve().parent
 ROOT = Path(os.environ.get('FLOWREC_REPO_ROOT', PACKAGE.parents[1])).resolve()
+BASE_PATH = PACKAGE / 'base_config.json'
+SWEEP_PATH = PACKAGE / 'sweep.json'
 
-
-def read(path):
-    return json.loads(Path(path).read_text())
+from config_engine import (  # noqa: E402
+    grid_rows,
+    read,
+    resolve_row,
+    validate_series_name,
+)
 
 
 def write(path, value):
     Path(path).write_text(json.dumps(value, indent=2, default=str) + '\n')
 
 
-def validate_series_name(value):
-    """Validate the filesystem-safe namespace used for one sweep series."""
-    series = str(value).strip()
-    if not series or series in {'.', '..'} or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', series):
-        raise ValueError(
-            'series_name must be a non-empty filesystem-safe name containing only '
-            'letters, digits, dot, underscore, or hyphen'
-        )
-    return series
-
-
-def sweep_series_name(spec):
-    """Return the immutable output namespace declared by sweep.json."""
-    if isinstance(spec, dict):
-        return validate_series_name(spec.get('series_name', PACKAGE.name))
-    return PACKAGE.name
-
-
-def snapshot_sweep(series_name):
-    """Persist the exact sweep used by a series, rejecting accidental reuse."""
+def snapshot_inputs(series_name):
+    """Persist the exact base/sweep/grid used by a series; reject reuse."""
+    series_name = validate_series_name(series_name)
     series_dir = PACKAGE / 'runs' / series_name
     series_dir.mkdir(parents=True, exist_ok=True)
-    source = PACKAGE / 'sweep.json'
-    target = series_dir / f'sweep_{series_name}.json'
-    source_bytes = source.read_bytes()
-    if target.exists():
-        if target.read_bytes() != source_bytes:
+    for source, name in (
+        (BASE_PATH, f'base_config_{series_name}.json'),
+        (SWEEP_PATH, f'sweep_{series_name}.json'),
+    ):
+        target = series_dir / name
+        source_bytes = source.read_bytes()
+        if target.exists():
+            if target.read_bytes() != source_bytes:
+                raise ValueError(
+                    f'Series {series_name!r} already has a different {name} snapshot at {target}. '
+                    'Choose a new series_name for a different configuration.'
+                )
+        else:
+            temporary = series_dir / f'.{target.name}.{os.getpid()}.tmp'
+            try:
+                temporary.write_bytes(source_bytes)
+                os.replace(temporary, target)
+            finally:
+                temporary.unlink(missing_ok=True)
+    grid_payload = dict(
+        version=2,
+        series_name=series_name,
+        rows=grid_rows(read(BASE_PATH), read(SWEEP_PATH)),
+    )
+    grid_target = series_dir / f'grid_{series_name}.json'
+    if grid_target.exists():
+        if read(grid_target) != grid_payload:
             raise ValueError(
-                f'Series {series_name!r} already has a different sweep snapshot at {target}. '
-                'Choose a new series_name for a different sweep.'
+                f'Series {series_name!r} already has a different grid snapshot at {grid_target}. '
+                'Choose a new series_name for a different grid.'
             )
-        return target
-    temporary = series_dir / f'.{target.name}.{os.getpid()}.tmp'
-    try:
-        temporary.write_bytes(source_bytes)
-        os.replace(temporary, target)
-    finally:
-        temporary.unlink(missing_ok=True)
-    return target
+    else:
+        temporary = series_dir / f'.{grid_target.name}.{os.getpid()}.tmp'
+        try:
+            write(temporary, grid_payload)
+            os.replace(temporary, grid_target)
+        finally:
+            temporary.unlink(missing_ok=True)
+    return grid_target
 
 
 def cleanup_owned_reward_cache(cache, run_dir):
@@ -117,173 +126,69 @@ def resolve_config(config):
     return config
 
 
-def expand_sweep_spec(spec):
-    """Expand the compact declarative sweep into deterministic array rows."""
-    if isinstance(spec, list):
-        # Backward compatibility for already-expanded sweep files.
-        return spec
-    if not isinstance(spec, dict):
-        raise ValueError('sweep.json must contain a compact object or an expanded list')
-    series_name = sweep_series_name(spec)
-
-    datasets = spec.get('dataset', spec.get('datasets'))
-    if isinstance(datasets, str):
-        datasets = [datasets]
-    if not isinstance(datasets, list) or not datasets:
-        raise ValueError('sweep.json requires a non-empty dataset or datasets value')
-    seeds = spec.get('seed', spec.get('seeds'))
-    objectives = spec.get('objective', spec.get('objectives'))
-    reward_functions = spec.get('reward_function', spec.get('reward_functions'))
-    reward_powers = spec.get('reward_power', spec.get('reward_powers'))
-    if not isinstance(seeds, list) or not seeds:
-        raise ValueError('sweep.json requires a non-empty seed list')
-    if not isinstance(objectives, list) or not objectives:
-        raise ValueError('sweep.json requires a non-empty objective list')
-    if not isinstance(reward_functions, list) or not reward_functions:
-        raise ValueError('sweep.json requires a non-empty reward_function list')
-    if not isinstance(reward_powers, list) or not reward_powers:
-        raise ValueError('sweep.json requires a non-empty reward_power list')
-    if any(str(function) not in {'weighted_sum', 'multiply'} for function in reward_functions):
-        raise ValueError('reward_function must contain only weighted_sum or multiply')
-    if any(float(power) <= 0.0 for power in reward_powers):
-        raise ValueError('reward_power values must be positive')
-
-    reward_weights = spec.get('reward_weights', spec.get('weights'))
-    if not isinstance(reward_weights, list) or not reward_weights:
-        raise ValueError('sweep.json requires a non-empty reward_weights list')
-    normalized_weights = []
-    for pair in reward_weights:
-        if isinstance(pair, dict):
-            pair = [pair.get('sasrec'), pair.get('novelty')]
-        if not isinstance(pair, (list, tuple)) or len(pair) != 2:
-            raise ValueError('Each reward weight must contain sasrec and novelty weights')
-        normalized_weights.append([float(pair[0]), float(pair[1])])
-
-    rows = []
-    for dataset in datasets:
-        for weights in normalized_weights:
-            relevance, novelty = weights
-            for reward_function in reward_functions:
-                for reward_power in reward_powers:
-                    for objective in objectives:
-                        for seed in seeds:
-                            run_id = (f'{dataset}_rel{weight_text(relevance)}_nov{weight_text(novelty)}'
-                                      f'_{reward_function}_power{weight_text(reward_power)}'
-                                      f'_{objective}_seed{int(seed)}')
-                            rows.append(dict(index=len(rows), run_id=run_id,
-                                             dataset=str(dataset), weights=weights,
-                                             reward_function=str(reward_function),
-                                             reward_power=float(reward_power),
-                                             objective=str(objective), seed=int(seed),
-                                             series_name=series_name))
-    return rows
-
-
-def weight_text(value):
-    return f'{float(value):g}'
+def filter_zero_weight_components(config):
+    """Drop resolved zero-weight reward components; keep the active ones."""
+    components = config.get('method', {}).get('reward', {}).get('components')
+    if not isinstance(components, list) or not components:
+        raise ValueError('method.reward.components must be a non-empty list.')
+    active = []
+    for component in components:
+        weight = float(component['weight'])
+        if weight < 0:
+            raise ValueError(f'Negative reward weight for {component.get("name")!r}.')
+        if weight > 0:
+            active.append(component)
+    if not active:
+        raise ValueError('At least one reward component must have a positive weight.')
+    config = copy.deepcopy(config)
+    config['method']['reward']['components'] = active
+    return config
 
 
 def load_run(index):
-    """Resolve one array row from the single base file and the sweep table."""
-    base = read(PACKAGE / 'base_config.json')
-    rows = expand_sweep_spec(read(PACKAGE / 'sweep.json'))
-    if index < 0 or index >= len(rows):
-        raise IndexError(f'index must be in [0, {len(rows) - 1}]')
-    entry = copy.deepcopy(rows[index])
-    entry.setdefault('series_name', sweep_series_name(read(PACKAGE / 'sweep.json')))
-    if entry.get('index') != index:
-        raise ValueError('sweep.json indices must be contiguous and match array indices')
-    try:
-        config = copy.deepcopy(base['templates'][entry['dataset']])
-    except KeyError as exc:
-        raise ValueError(f'No base template for dataset {entry.get("dataset")!r}') from exc
-    relevance, novelty = (float(x) for x in entry['weights'])
-    sasrec_transform = str(config.get('task01', {}).get('sasrec_transform', 'minmax_batch'))
-    components = []
-    if relevance > 0:
-        components.append(dict(name='sasrec', weight=relevance, normalize='none',
-            reward=dict(transform=sasrec_transform, temperature=1.0, score_shift=0.0,
-                        reward_scale=1.0, reward_epsilon=1e-6)))
-    if novelty > 0:
-        components.append(dict(name='novelty', weight=novelty, normalize='none',
-            reward=dict(delta=1.0, normalization='minmax', reward_epsilon=1e-6)))
-    config['method']['reward']['components'] = components
-    config['task01']['weights'] = [relevance, novelty]
-    config['task01']['reward_function'] = str(entry['reward_function'])
-    config['task01']['reward_power'] = float(entry['reward_power'])
-    config['task01']['objective'] = str(entry['objective'])
-    config['task01']['series_name'] = entry['series_name']
-    config['seed'] = int(entry['seed'])
-    config['experiment_name'] = entry['run_id']
-    return entry, resolve_config(config)
+    """Resolve one array row from the fixed base and the sweep."""
+    config, row = resolve_row(read(BASE_PATH), read(SWEEP_PATH), int(index))
+    config = filter_zero_weight_components(config)
+    config['experiment_name'] = row['run_id']
+    return row, resolve_config(config)
+
+
+def grid_payload():
+    """The entire grid recovered from base_config + sweep."""
+    rows = grid_rows(read(BASE_PATH), read(SWEEP_PATH))
+    sweep = read(SWEEP_PATH)
+    return dict(
+        version=2,
+        series_name=validate_series_name(sweep.get('series_name')),
+        description=sweep.get('description', ''),
+        count=len(rows),
+        rows=rows,
+    )
 
 
 def preflight(config):
+    """Check only generic launch invariants; reward semantics stay in the library."""
     paths = [config['data'][k] for k in ('reviews_path', 'metadata_path', 'semantic_id_path')]
     paths += [config['model']['checkpoint_path'], config['method']['sasrec']['checkpoint_path']]
     missing = [p for p in paths if not Path(p).is_file()]
     if missing:
         raise SystemExit('Missing required assets:\n' + '\n'.join(missing))
-    if config['method']['reward_model'] != 'mixed':
-        raise ValueError('Expected a linear mixture')
-    task = config.get('task01', {})
-    reward_function = str(task.get('reward_function', 'weighted_sum'))
-    if reward_function not in {'weighted_sum', 'multiply'}:
-        raise ValueError('task01.reward_function must be weighted_sum or multiply')
-    if float(task.get('reward_power', 1.0)) <= 0.0:
-        raise ValueError('task01.reward_power must be positive')
-    sasrec_transform = str(task.get('sasrec_transform', 'minmax_batch'))
-    if sasrec_transform not in {'minmax_batch', 'sigmoid', 'softplus', 'identity', 'exp', 'rank_percentile'}:
-        raise ValueError(f'Unsupported task01.sasrec_transform: {sasrec_transform!r}')
-    reward_tau = task.get('reward_tau')
-    if reward_tau is not None and float(reward_tau) <= 0.0:
-        raise ValueError('task01.reward_tau must be positive')
-    if str(task.get('reward_protocol', '')) == 'danil_sigmoid_log_composition':
-        if sasrec_transform != 'sigmoid':
-            raise ValueError('Danil sigmoid-log protocol requires sasrec_transform=sigmoid')
-        if reward_function != 'multiply':
-            raise ValueError('Danil sigmoid-log protocol requires multiply composition')
-        if reward_tau is None or not math.isclose(float(task.get('reward_power', 1.0)),
-                                                   float(reward_tau), rel_tol=0.0, abs_tol=1e-12):
-            raise ValueError('Danil sigmoid-log protocol requires reward_power == reward_tau')
-    # The shared reward-cache builder floors components at GFLOW_REWARD_EPSILON
-    # (1e-6). Keep the configured floor identical to avoid a silent mismatch.
-    floor = float(config['method'].get('reward_epsilon', 1e-6))
-    if not math.isclose(floor, 1e-6, rel_tol=0.0, abs_tol=1e-12):
-        raise ValueError('method.reward_epsilon must match GFLOW_REWARD_EPSILON (1e-6)')
-    components = config['method']['reward']['components']
-    if not math.isclose(sum(c['weight'] for c in components), 1.0, rel_tol=0.0, abs_tol=1e-9):
-        raise ValueError('Reward weights must sum to one')
-    if len({c['name'] for c in components}) != len(components):
-        raise ValueError('Duplicate reward component names')
-    if any(c['normalize'] != 'none' or c['weight'] <= 0 for c in components):
-        raise ValueError('Only positive active weights with no normalization are supported')
-    for component in components:
-        cfg = component['reward']
-        if component['name'] == 'sasrec':
-            if cfg.get('transform') != sasrec_transform:
-                raise ValueError('SASRec reward transform disagrees with task01.sasrec_transform')
-            if (float(cfg.get('temperature', 1.0)) != 1.0
-                    or float(cfg.get('score_shift', 0.0)) != 0.0
-                    or float(cfg.get('reward_scale', 1.0)) != 1.0):
-                raise ValueError('SASRec sampling parameters must match the approved protocol')
-        elif component['name'] == 'novelty':
-            if float(cfg.get('delta', 1.0)) != 1.0:
-                raise ValueError('Novelty must use the approved delta=1 smoothing')
-            if cfg.get('normalization', 'minmax') != 'minmax':
-                raise ValueError('Novelty must use minmax normalization')
-        else:
-            raise ValueError(f'Unsupported reward component: {component["name"]!r}')
-        if not math.isclose(float(cfg.get('reward_epsilon', 1e-6)), 1e-6,
-                            rel_tol=0.0, abs_tol=1e-12):
-            raise ValueError(f'{component["name"]} reward_epsilon must be 1e-6')
-    declared = config.get('task01', {}).get('weights')
-    actual = [sum(c['weight'] for c in components if c['name'] == 'sasrec'),
-              sum(c['weight'] for c in components if c['name'] == 'novelty')]
-    if declared is not None and (len(declared) != 2 or any(
-            not math.isclose(float(a), float(b), abs_tol=1e-9)
-            for a, b in zip(declared, actual))):
-        raise ValueError('task01.weights disagree with the configured reward components')
+    reward = config.get('method', {}).get('reward', {})
+    components = reward.get('components')
+    if not isinstance(components, list) or not components:
+        raise ValueError('method.reward.components must be a non-empty list.')
+    names = [str(component['name']) for component in components]
+    if len(set(names)) != len(names):
+        raise ValueError('Duplicate reward component names.')
+    weights = [float(component['weight']) for component in components]
+    if any(weight <= 0 for weight in weights):
+        raise ValueError('Active reward component weights must be positive.')
+    if not math.isclose(sum(weights), 1.0, rel_tol=0.0, abs_tol=1e-9):
+        raise ValueError('Reward weights must sum to one.')
+    if not reward.get('composition'):
+        raise ValueError('method.reward.composition is required.')
+    if float(reward['power']) <= 0.0:
+        raise ValueError('method.reward.power must be positive.')
     return paths
 
 
@@ -296,8 +201,8 @@ def imports():
     return torch, runner, base
 
 
-def build_factorized_cache(config, resolved_path, run_dir, device, t):
-    """Build and compose the task01 raw reward factors, following exp4."""
+def build_factorized_cache(config, resolved_path, run_dir, device):
+    """Build and compose the reward factors, following exp4."""
     torch, runner, base = imports()
     from flowrec.ft_methods.gflow.factorized_cache import (
         ComposedFactorizedRewardCache, FactorizedRewardCache,
@@ -306,7 +211,9 @@ def build_factorized_cache(config, resolved_path, run_dir, device, t):
     configs = run_dir / 'factor_configs'
     root.mkdir(parents=True, exist_ok=True)
     configs.mkdir(parents=True, exist_ok=True)
-    components = config['method']['reward']['components']
+    reward_cfg = config['method']['reward']
+    cache_cfg = config['task01']['cache']
+    components = reward_cfg['components']
     opened = {}
     for component in components:
         name = str(component['name'])
@@ -314,7 +221,7 @@ def build_factorized_cache(config, resolved_path, run_dir, device, t):
         single['method'] = {
             'name': 'gflow',
             'reward_model': name,
-            'reward_epsilon': float(config['method'].get('reward_epsilon', 1e-6)),
+            'reward_epsilon': float(config['method']['reward_epsilon']),
             'reward': dict(component['reward']),
             'sasrec': dict(config['method']['sasrec']),
         }
@@ -322,14 +229,16 @@ def build_factorized_cache(config, resolved_path, run_dir, device, t):
         write(config_path, single)
         output = root / name
         command = [sys.executable, str(ROOT / 'scripts/precompute_reward_factors.py'),
-            '--config', str(config_path), '--output-dir', str(output), '--split', 'train',
-            '--batch-size', str(t['cache_batch_size']), '--num-workers', '0',
-            '--hidden-dtype', 'float16', '--verify-batches', '1', '--device', str(device)]
+            '--config', str(config_path), '--output-dir', str(output),
+            '--split', str(cache_cfg['split']),
+            '--batch-size', str(cache_cfg['batch_size']), '--num-workers', str(cache_cfg['num_workers']),
+            '--hidden-dtype', str(cache_cfg['hidden_dtype']),
+            '--verify-batches', str(cache_cfg['verify_batches']), '--device', str(device)]
         subprocess.run(command, cwd=ROOT, check=True)
         opened[name] = FactorizedRewardCache(output, power=1.0)
     composed = ComposedFactorizedRewardCache(
         [(str(c['name']), opened[str(c['name'])], float(c['weight'])) for c in components],
-        composition=str(t['reward_function']), power=float(t['reward_power']))
+        composition=str(reward_cfg['composition']), power=float(reward_cfg['power']))
     return composed, opened, root
 
 
@@ -353,7 +262,7 @@ def base_indexed_train_loader(dm, indices, batch_size):
     return base.indexed_train_loader(dm, indices, shuffle=False, batch_size=batch_size, seed=0)
 
 
-def calibrate_factorized_cache(model, method_cfg, sampler, sft_cfg, cache, dm, indices, device, t, entry):
+def calibrate_factorized_cache(model, method_cfg, sampler, sft_cfg, cache, dm, indices, device, config):
     """Calibrate GFlow weight with the same injected-cache procedure as exp4."""
     torch, _, base = imports()
     from dataclasses import replace
@@ -366,13 +275,16 @@ def calibrate_factorized_cache(model, method_cfg, sampler, sft_cfg, cache, dm, i
     sft_variant._reward_cache = cache
     gflow_variant._reward_cache = cache
     params = [p for p in model.parameters() if p.requires_grad]
-    loader = base.indexed_train_loader(dm, indices, shuffle=False, batch_size=int(t['batching']['batch_size']), seed=int(t['calibration_seed']))
+    calibration = config['task01']['calibration']
+    loader = base.indexed_train_loader(
+        dm, indices, shuffle=False,
+        batch_size=int(config['dataloader']['batch_size']), seed=int(calibration['seed']))
     was_training = model.training
     model.train()
     pairs = variant_loss_pairs(model, sft_variant, gflow_variant, loader,
-        seed=int(t['calibration_seed']), step=0, num_batches=int(t['calibration_batches']), device=device)
+        seed=int(calibration['seed']), step=0, num_batches=int(calibration['batches']), device=device)
     result = calibrate_from_loss_pairs(
-        pairs, params, target_ratio=float(t['rho']), eps=float(t['calibration_eps'])
+        pairs, params, target_ratio=float(calibration['rho']), eps=float(calibration['eps'])
     )
     model.train(was_training)
     return result
@@ -392,12 +304,12 @@ def data_and_model(config, path, device):
         raise ValueError('Duplicate complete semantic IDs')
     # The same guards the matched exp4 protocol uses: a misaligned init or
     # teacher would otherwise fine-tune noise without any visible error.
-    t = config['task01']
+    sanity = config['task01']['sanity']
     nll = base.control.sanity_check_checkpoint(
-        model, dm, device, float(t.get('sanity_nll_threshold', 6.0)))
+        model, dm, device, float(sanity['nll_threshold']))
     teacher_ndcg = base.sanity_check_teacher(
-        teacher, dm, device, batches=int(t.get('teacher_sanity_batches', 3)),
-        threshold=float(t.get('teacher_ndcg_threshold', 0.02)))
+        teacher, dm, device, batches=int(sanity['teacher_batches']),
+        threshold=float(sanity['teacher_ndcg_threshold']))
     checks = dict(init_val_nll=float(nll), teacher_val_ndcg10=float(teacher_ndcg))
     return dm, model, teacher, checks
 
@@ -528,7 +440,7 @@ def write_probe_selection(config, config_path, example_index, output_dir):
         item['item_id'] = int(item_id)
     payload = dict(
         dataset=config['task01']['dataset'], split='train', example_index=index,
-        selection_rule='explicit task01.probe_example_index (first example by default)',
+        selection_rule='explicit task01.probe.example_index (first example by default)',
         user_id_internal=int(example['user_id']), user_id_raw=str(example['raw_user_id']),
         history_len=len(history), history=history,
         target=dict(**describe(example['target_raw_item']),
@@ -544,55 +456,77 @@ def write_probe_selection(config, config_path, example_index, output_dir):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--index', type=int, required=True)
-    parser.add_argument('--mode', choices=['preflight', 'validate', 'train', 'probe'], default='preflight')
+    parser.add_argument('--index', type=int)
+    parser.add_argument('--mode', choices=['preflight', 'validate', 'train', 'probe', 'info', 'count', 'list'],
+                        default='preflight')
     parser.add_argument('--device', default='cuda')
     parser.add_argument('--tag', default=None, help='Unique execution tag; existing paths are rejected')
     parser.add_argument('--cache-path', type=Path, help='Existing cache from the identical configuration (probe only)')
     args = parser.parse_args()
+
+    if args.mode in {'info', 'count', 'list'}:
+        payload = grid_payload()
+        if args.mode == 'count':
+            print(payload['count'])
+        elif args.mode == 'info':
+            print(json.dumps({key: payload[key] for key in ('version', 'series_name', 'description', 'count')},
+                             indent=2))
+        else:
+            print(json.dumps(payload['rows'], indent=2))
+        return
+    if args.index is None:
+        parser.error('--index is required for preflight/validate/train/probe.')
+
     try:
         entry, config = load_run(args.index)
     except (IndexError, ValueError, KeyError) as exc:
         parser.error(str(exc))
-    config_path = PACKAGE / 'base_config.json'
     print(json.dumps(dict(run=entry), indent=2), flush=True)
     paths = preflight(config)
     print(json.dumps(dict(required_files=paths), indent=2), flush=True)
     if args.mode == 'preflight':
         print('File preflight passed. Use --mode validate for model/data compatibility checks.')
         return
+
     torch, runner, base = imports()
     device = torch.device(args.device)
     if device.type == 'cuda' and not torch.cuda.is_available():
         raise SystemExit('CUDA requested but unavailable; no silent CPU fallback')
     if args.mode == 'validate':
-        snapshot_sweep(entry['series_name'])
-        dm, model, teacher, checks = data_and_model(config, config_path, device)
+        snapshot_inputs(entry['series_name'])
+        dm, model, teacher, checks = data_and_model(config, BASE_PATH, device)
         print(json.dumps(dict(data=dm.summary(), train_examples=len(dm.train_dataset),
             catalog_items=int(model.item_semantic_ids.shape[0]), weights_loaded=True,
             sanity_checks=checks), default=str))
         return
+
     tag = args.tag or time.strftime('%Y%m%d-%H%M%S') + f'-{os.getpid()}'
     if Path(tag).name != tag or tag in ('.', '..'):
         parser.error('tag must be a simple directory name')
-    snapshot_sweep(entry['series_name'])
+    snapshot_inputs(entry['series_name'])
     run_dir = PACKAGE / 'runs' / entry['series_name'] / entry['run_id'] / tag
     run_dir.mkdir(parents=True, exist_ok=False)
     resolved_path = run_dir / 'input_config.json'
     write(resolved_path, config)
     hashes = {}
-    for p in paths:
+    for path in paths:
         digest = hashlib.sha256()
-        with open(p, 'rb') as f:
-            for block in iter(lambda: f.read(8 * 1024 * 1024), b''):
+        with open(path, 'rb') as handle:
+            for block in iter(lambda: handle.read(8 * 1024 * 1024), b''):
                 digest.update(block)
-        hashes[p] = digest.hexdigest()
+        hashes[path] = digest.hexdigest()
     git_sha = git_revision(ROOT)
     write(run_dir / 'provenance.json', dict(git_commit=git_sha, inputs_sha256=hashes,
         scripts_sha256={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in PACKAGE.glob('*.py')},
+        base_config_sha256=hashlib.sha256(BASE_PATH.read_bytes()).hexdigest(),
+        sweep_sha256=hashlib.sha256(SWEEP_PATH.read_bytes()).hexdigest(),
         config_sha256=hashlib.sha256(resolved_path.read_bytes()).hexdigest(),
         gpu=torch.cuda.get_device_name(device) if device.type == 'cuda' else 'cpu'))
-    t = config['task01']
+
+    task = config['task01']
+    cache_cfg = task['cache']
+    probe_cfg = task['probe']
+    evaluation = task['evaluation']
     cache = args.cache_path.resolve() if args.cache_path else run_dir / ('reward_cache' if args.mode == 'probe' else 'reward_factors')
     if args.cache_path:
         if args.mode != 'probe':
@@ -606,32 +540,37 @@ def main():
         # probe mode builds the same cache a training run would (or reuses one
         # through --cache-path).
         command = [sys.executable, str(ROOT / 'scripts/precompute_reward_cache.py'),
-            '--config', str(resolved_path), '--output-dir', str(cache), '--split', 'train',
-            '--batch-size', str(t['cache_batch_size']), '--num-workers', '0',
-            '--shard-size-examples', '256', '--dtype', t['cache_dtype'],
-            '--device', args.device, '--store-power-sums', '1']
+            '--config', str(resolved_path), '--output-dir', str(cache),
+            '--split', str(cache_cfg['split']), '--batch-size', str(cache_cfg['batch_size']),
+            '--num-workers', str(cache_cfg['num_workers']),
+            '--shard-size-examples', str(probe_cfg['shard_size_examples']),
+            '--dtype', str(cache_cfg['dtype']), '--device', args.device,
+            '--store-power-sums', str(probe_cfg['store_power_sums'])]
         subprocess.run(command, cwd=ROOT, check=True)
     if args.mode == 'probe':
         subprocess.run([sys.executable, str(ROOT / 'scripts/gflow_full_catalog_one_prefix_probe.py'),
             '--config', str(resolved_path), '--checkpoint-path', config['model']['checkpoint_path'],
             '--reward-cache-path', str(cache), '--output-dir', str(run_dir / 'probe'),
-            '--objective', str(t['objective']), '--example-index', str(t['probe_example_index']),
-            '--steps', str(t['probe_steps']), '--eval-every', str(t['probe_eval_every']),
-            '--lr', str(t['schedule']['lr']), '--score-chunk-size', str(t['probe_chunk_size']),
-            '--train-chunk-size', str(t['probe_chunk_size']), '--seed', str(config['seed']),
-            '--device', args.device], cwd=ROOT, check=True)
-        write_probe_selection(config, resolved_path, t['probe_example_index'], run_dir / 'probe')
+            '--objective', str(config['method']['gflow']['objective']),
+            '--example-index', str(probe_cfg['example_index']),
+            '--steps', str(probe_cfg['steps']), '--eval-every', str(probe_cfg['eval_every']),
+            '--lr', str(config['optimizer']['lr']),
+            '--score-chunk-size', str(probe_cfg['chunk_size']),
+            '--train-chunk-size', str(probe_cfg['chunk_size']),
+            '--seed', str(config['seed']), '--device', args.device],
+            cwd=ROOT, check=True)
+        write_probe_selection(config, resolved_path, probe_cfg['example_index'], run_dir / 'probe')
         subprocess.run([sys.executable, str(PACKAGE / 'plot_probe.py'), str(run_dir / 'probe')], check=True)
         return
+
     dm, model, teacher, checks = data_and_model(config, resolved_path, device)
     factorized_cache, factor_caches, cache = build_factorized_cache(
-        config, resolved_path, run_dir, device, t
+        config, resolved_path, run_dir, device
     )
-    schedule, batching = t['schedule'], t['batching']
     baseline_metrics = evaluate_initial_baselines(
         config, dm, model, teacher, base,
-        ks=tuple(int(k) for k in schedule['test_ks']),
-        num_beams=int(schedule['eval_num_beams']),
+        ks=tuple(int(k) for k in evaluation['test_ks']),
+        num_beams=int(evaluation['num_beams']),
     )
     write(run_dir / 'baseline_metrics.json', baseline_metrics)
     print(json.dumps(dict(initial_baselines=baseline_metrics), indent=2), flush=True)
@@ -640,30 +579,41 @@ def main():
     if any(int(c.num_examples) != len(indices) for c in factor_caches.values()):
         raise ValueError('Reward factor cache / train example count mismatch')
     verify_factor_cache_alignment(dm, indices, factor_caches)
-    if int(batching['batch_size']) * int(batching['grad_accum']) != int(schedule['effective_batch']):
-        raise ValueError('batch_size x grad_accum does not match the protocol effective_batch')
+
+    sampler_cfg = dict(task['sampler'])
+    curriculum_epochs = sampler_cfg.pop('curriculum_epochs', None)
     curriculum_steps = max(0, int(round(
-        float(schedule['gflow_curriculum_epochs']) * math.ceil(len(indices) / int(batching['batch_size'])))))
-    val_beams = int(schedule['val_num_beams'])
-    sampler = base.SemanticIDCandidateSampler(base.CandidateSamplerConfig(
-        mode='curriculum', num_negatives=int(t['num_negatives']), include_positive=True,
-        exclude_history=True, curriculum_steps=curriculum_steps, temperature=1.0),
+        float(curriculum_epochs) * math.ceil(len(indices) / int(config['dataloader']['batch_size']))
+    ))) if curriculum_epochs is not None else None
+    if curriculum_steps is not None:
+        if 'curriculum_steps' in sampler_cfg and int(sampler_cfg['curriculum_steps']) != curriculum_steps:
+            raise ValueError('task01.sampler sets both curriculum_epochs and a conflicting curriculum_steps.')
+        sampler_cfg['curriculum_steps'] = curriculum_steps
+    gflow_dict = dict(config['method']['gflow'])
+    gflow_dict['candidate_sampler'] = str(gflow_dict['candidate_sampler'])
+    derived_gflow = {
+        'num_negative_samples': int(sampler_cfg['num_negatives']),
+        'candidate_sampling_temperature': float(sampler_cfg['temperature']),
+        'easy_negative_steps': int(sampler_cfg['curriculum_steps']),
+        'reward_cache_path': str(cache),
+        'reward_cache_power': float(config['method']['reward']['power']),
+    }
+    for key, value in derived_gflow.items():
+        if key in gflow_dict and gflow_dict[key] != value:
+            raise ValueError(
+                f'method.gflow.{key} conflicts with its derived/config source; '
+                'set sampler fields under task01.sampler and reward power under method.reward.'
+            )
+    gflow_dict.update(derived_gflow)
+    gf = base.GFlowConfig.from_dict(gflow_dict)
+    sampler = base.SemanticIDCandidateSampler(
+        base.CandidateSamplerConfig(**sampler_cfg),
         item_semantic_ids=model.item_semantic_ids.detach(),
         item_id_to_semantic_row=runner.restrict_item_id_mapping_to_scorer_vocab(
             runner.item_id_to_semantic_row(dm), teacher), scorer=teacher)
-    sft = base.SFTConfig(compute_train_metrics=False, compute_eval_metrics=True,
-        compute_token_metrics=True, compute_item_metrics=False, evaluate_generation=True,
-        generation_topk=(val_beams,), generation_num_beams=val_beams,
-        generation_num_return_sequences=val_beams,
-        generation_constrain_valid_sequences=True)
-    gf = base.GFlowConfig(objective=str(t['objective']), sft_weight=1.0, gflow_weight=1.0,
-        history_masking=str(t['objective']) in {'db', 'prefix_ce'},
-        reward_cache_path=str(cache), reward_cache_power=float(t['reward_power']),
-        tb_loss_weighting='uniform', candidate_sampler='sasrec',
-        num_negative_samples=int(t['num_negatives']),
-        easy_negative_steps=sampler.cfg.curriculum_steps, candidate_sampling_temperature=1.0)
+    sft = base.SFTConfig.from_dict(config['method']['sft'])
     calibration = calibrate_factorized_cache(
-        model, gf, sampler, sft, factorized_cache, dm, indices, device, t, entry
+        model, gf, sampler, sft, factorized_cache, dm, indices, device, config
     )
     write(run_dir / 'calibration.json', calibration)
     from dataclasses import replace
@@ -672,34 +622,20 @@ def main():
     method._reward_cache = factorized_cache
     logger = runner.build_experiment_logger(config, run_name=entry['run_id'], run_dir=run_dir,
         config_path=resolved_path, resolved_config=config, cli_args=vars(args))
-    checkpoint_dir = run_dir / 'checkpoints' if bool(schedule.get('save_best', False)) or bool(schedule.get('save_last', False)) else None
-    trainer_kwargs = dict(
-        max_epochs=int(schedule['max_epochs']),
-        gradient_accumulation_steps=int(batching['grad_accum']),
-        max_grad_norm=float(schedule['max_grad_norm']),
-        use_amp=device.type == 'cuda', amp_dtype=str(schedule['amp_dtype']),
-        validate_every_epochs=int(schedule['validate_every']),
-        log_every_steps=200, monitor=str(schedule['monitor']),
-        monitor_mode=str(schedule.get('monitor_mode', 'min')),
-        early_stopping_patience=int(schedule['patience']),
-        early_stopping_min_epochs=int(schedule['early_stopping_min_epochs']),
-        early_stopping_mode='best',
-        run_validation_at_start=bool(schedule['run_validation_at_start']),
-        run_validation_at_start_selects_best=False,
-        save_best=bool(schedule.get('save_best', False)),
-        save_last=bool(schedule.get('save_last', False)), checkpoint_dir=checkpoint_dir)
-    if batching.get('val_sample_fraction') is not None:
-        trainer_kwargs.update(val_sample_fraction=float(batching['val_sample_fraction']),
-            val_sample_resample=bool(batching.get('val_sample_resample', False)))
+    trainer_cfg = base.TrainerConfig.from_dict(config['training'])
+    checkpoint_dir = run_dir / 'checkpoints' if (trainer_cfg.save_best or trainer_cfg.save_last) else None
+    trainer_cfg = replace(trainer_cfg, checkpoint_dir=checkpoint_dir)
+    optimizer = config['optimizer']
     trainer = base.Trainer.from_optimizer_config(model=model, method=method, device=device,
-        lr=float(schedule['lr']), weight_decay=float(schedule['weight_decay']), logger=logger,
-        cfg=base.TrainerConfig(**trainer_kwargs))
+        cfg=trainer_cfg, lr=float(optimizer['lr']), weight_decay=float(optimizer['weight_decay']),
+        betas=tuple(float(v) for v in optimizer['betas']),
+        eps=float(optimizer['eps']), logger=logger)
     write(run_dir / 'resolved_config.json', dict(config=config, trainer=trainer.cfg.to_dict(),
         gflow=method.cfg.to_dict(), calibration=calibration, sanity_checks=checks,
         baseline_metrics=baseline_metrics))
     try:
         fit = trainer.fit(base.indexed_train_loader(dm, indices, shuffle=True,
-            batch_size=int(batching['batch_size']), seed=int(config['seed'])),
+            batch_size=int(config['dataloader']['batch_size']), seed=int(config['seed'])),
             dm.val_dataloader())
         write(run_dir / 'training_history.json', dict(history=fit.state.history))
         checkpoint = fit.best_checkpoint_path or fit.last_checkpoint_path
@@ -707,8 +643,8 @@ def main():
             trainer.load_checkpoint(checkpoint, load_optimizer=False, load_scheduler=False)
         index = base.control.CatalogIndex(model, dm)
         metrics = {name:base.control.evaluate_split(model, loader, index,
-            ks=tuple(int(k) for k in schedule['test_ks']),
-            num_beams=int(schedule['eval_num_beams'])) for name,loader in
+            ks=tuple(int(k) for k in evaluation['test_ks']),
+            num_beams=int(evaluation['num_beams'])) for name,loader in
             [('validation',dm.val_dataloader()),('test',dm.test_dataloader())]}
         final_metrics = dict(metrics, baselines=baseline_metrics)
         write(run_dir / 'final_metrics.json', final_metrics)

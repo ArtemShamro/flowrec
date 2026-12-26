@@ -6,19 +6,40 @@ objectives × one seed (42). The package reuses the existing TIGER
 model, reward components, GFlow trainer, reward-cache builder, and evaluation
 helpers; it does not modify `flowrec/`.
 
-## Grid
+## Configuration model
 
-`sweep.json` is a compact declarative specification. It contains the dataset,
-reward-weight combinations, reward functions, reward powers, objectives, and seeds; `run.py` expands their
-Cartesian product into one deterministic SLURM array entry per combination.
-`rel` is the weight of the SASRec reward, `nov` the weight of novelty.
+The package is data-driven. There is no `build_grid.py` and no experiment
+parameter values in the Python runner.
 
-Each sweep declares a filesystem-safe `series_name`. This namespace isolates
-repeated launches: run artifacts are stored under
-`runs/<series_name>/<run_id>/<tag>/`, and the exact sweep is copied to
-`runs/<series_name>/sweep_<series_name>.json`. Use a new `series_name` for a
-different sweep definition; reusing a name with changed sweep contents is
-rejected.
+- `base_config.json` is one complete, fixed configuration in a version-2
+  envelope: `{"version": 2, "config": {...}}`. Change a fixed base value here.
+- `sweep.json` declares the effective series name, fixed `overrides`, and a
+  Cartesian `grid` keyed by dotted config paths. `grid_order` fixes array-index
+  order. `run_id_template` renders run IDs from resolved config paths (and
+  `index`). `columns` maps display/aggregation columns to config paths.
+- `run.py --mode info|count|list` expand the grid from `base_config` +
+  `sweep`. `run.py --index N --mode preflight|validate|train|probe` resolves
+  one row. The generic merge/interpolation/grid logic is in `config_engine.py`.
+- A new fixed-value launch is a `base_config` edit; a new parameter-grid is a
+  `sweep` edit. The runner, the SLURM file, and the submit helper need no
+  per-grid changes.
+- Reward component weights are references such as
+  `${task01.weights.0}`; resolved zero-weight components are dropped
+  generically. Arbitrary dataclass fields can be added under `method.sft`,
+  `method.gflow`, `training`, `task01.sampler`, etc. without editing Python.
+- Field ownership for overlapping values: set sampler behavior (`mode`,
+  `num_negatives`, `temperature`, `include_positive`, `exclude_history`,
+  `curriculum_epochs`) under `task01.sampler`; the runner derives
+  `GFlowConfig.num_negative_samples`, `candidate_sampling_temperature`, and
+  `easy_negative_steps` from it. `method.gflow.candidate_sampler` is the
+  method's candidate-sampler label (currently `sasrec`), distinct from
+  `task01.sampler.mode`. `method.reward.power` is the single source for the
+  composed-reward power and the GFlow cache power. Conflicting duplicate
+  values are rejected.
+
+`sweep.json` currently declares the Beauty series with five fixed
+relevance/novelty weights, one Danil-compatible reward composition, three
+objectives, and seed 42:
 
 | Parameter | Values |
 | --- | --- |
@@ -31,9 +52,17 @@ rejected.
 | Objective | `prefix_ce`, `tb`, `db` |
 | Seed | `42` |
 
-The run ID encodes the dataset, exact reward weights, reward function, power,
-objective, and seed, for example
+`rel` is the weight of the SASRec reward, `nov` the weight of novelty. The run
+ID encodes the dataset, exact weights, reward function, power, objective, and
+seed, for example
 `beauty_rel0.5_nov0.5_multiply_power8_prefix_ce_seed42`.
+
+Each sweep declares a filesystem-safe `series_name`. Run artifacts are stored
+under `runs/<series_name>/<run_id>/<tag>/`. A series locks the exact
+`base_config`, `sweep`, and derived grid in
+`runs/<series_name>/{base_config,sweep,grid}_<series_name>.json`; reusing a
+series with different contents is rejected. Use a new `series_name` for a
+different base or sweep.
 
 ## Approved protocol
 
@@ -66,31 +95,32 @@ objective, and seed, for example
 - Every run starts from the same dataset-specific exp2 SFT-finetuned TIGER
   checkpoint. A run is never initialized from another grid point.
 
-The fixed protocol and the Beauty dataset template are in `base_config.json`.
-The Danil-compatible reward protocol is recorded explicitly as
-`task01.reward_protocol = danil_sigmoid_log_composition`, with
-`task01.sasrec_transform = sigmoid` and `task01.reward_tau = 8`.
-Validation NDCG is used for checkpoint selection and early stopping. The start
-checkpoint's validation seeds patience only and is not a best.pt candidate;
-only trained epochs are eligible. Only the best trained model is written
-(`best.pt`); final metrics are evaluated after reloading that checkpoint. The
-15 grid rows are in `sweep.json`. `run.py` resolves one complete
-configuration in memory and stores it in the run's `input_config.json` and
-`resolved_config.json`.
+The fixed protocol is in `base_config.json`. The Danil-compatible reward
+protocol is recorded as `task01.reward_protocol = danil_sigmoid_log_composition`;
+the effective values are in `method.reward` (`composition`, `power`, component
+`transform`/`normalization`) and its weight references. Validation NDCG is used
+for checkpoint selection and early stopping. The start checkpoint's validation
+seeds patience only and is not a best.pt candidate; only trained epochs are
+eligible. Only the best trained model is written (`best.pt`); final metrics are
+evaluated after reloading that checkpoint. The grid is defined in `sweep.json`.
+`run.py` resolves one complete configuration in memory and stores it in the
+run's `input_config.json` and `resolved_config.json`.
 
 ## Files
 
 | File | Purpose |
 | --- | --- |
-| `build_grid.py` | Regenerates `base_config.json` and the deterministic `sweep.json` from exp2 configs. |
-| `base_config.json` | One file with the shared protocol and the Beauty template. |
-| `sweep.json` | Compact sweep axes; expanded at startup into 15 deterministic array rows. |
-| `run.py` | Resolves one sweep index per invocation; modes: preflight, validate, train, probe. |
+| `base_config.json` | One complete fixed run configuration (v2 envelope). |
+| `sweep.json` | Fixed overrides and path-based grid; the only file to edit for a new grid. |
+| `config_engine.py` | Generic deep-merge, dotted-path, interpolation, grid, and run-ID engine. |
+| `run.py` | Resolves one index; modes: info, count, list, preflight, validate, train, probe. |
+| `submit.py` | Reads grid count/series and submits `sbatch --array=...` for the static SLURM file. |
 | `preflight_all.sh` | Runs file preflight for all sweep entries; exits non-zero if any asset is missing. |
 | `run_smoke.slurm` | Runs one GPU-backed preflight and model/data validation before an array submission. |
-| `run_array.slurm` | One SLURM array element per sweep entry. |
+| `run_array.slurm` | Static array job body; one element per sweep entry. |
 | `plot_probe.py` | Adds linear/log probability histograms to one-prefix probe outputs. |
-| `aggregate_results.py` | Reads finished per-run records into one CSV after jobs complete. |
+| `aggregate_results.py` | Reads the locked grid snapshot and per-run records into one CSV. |
+| `tests/test_config_engine.py` | Lightweight tests for merge/interpolation/grid/active-weight invariants. |
 
 ## Status and preflight
 
@@ -102,6 +132,14 @@ Run this before submitting anything:
 ```bash
 cd artifacts/exp1-weighted-rewards
 ./preflight_all.sh
+```
+
+Inspect the grid that `base_config` + `sweep` produce:
+
+```bash
+python run.py --mode count     # number of array entries
+python run.py --mode list      # run IDs and mapped columns
+python run.py --mode info      # series name and count
 ```
 
 A single cell can be checked without loading models:
@@ -125,9 +163,10 @@ and teacher agree before starting its grid.
 On the cluster, the same check can run as a short single-node SLURM job:
 
 ```bash
+mkdir -p artifacts/exp1-weighted-rewards/logs
 sbatch artifacts/exp1-weighted-rewards/run_smoke.slurm
-# Use another sweep row, for example the first multiply configuration at index 20:
-sbatch --export=ALL,SMOKE_INDEX=20 artifacts/exp1-weighted-rewards/run_smoke.slurm
+# Use another sweep row, for example the first multiply configuration at index 7:
+sbatch --export=ALL,SMOKE_INDEX=7 artifacts/exp1-weighted-rewards/run_smoke.slurm
 ```
 
 The smoke job requests one GPU, loads the selected datamodule and checkpoints,
@@ -154,47 +193,43 @@ sanity guards as the matched exp4 protocol and records them in
 
 ## Array launch
 
-Submit one job-array element per grid point. The launcher finds its own
-directory, so it can be submitted from the repository root:
+`run_array.slurm` is a static job body: it carries no array bounds and no
+series-specific log path. Submit it through `submit.py`, which reads the
+expanded grid and supplies both:
 
 ```bash
-sbatch artifacts/exp1-weighted-rewards/run_array.slurm
+python submit.py --dry-run          # show the sbatch command
+python submit.py                    # submit all rows
+python submit.py --concurrency 2    # use SLURM %2 concurrency
 ```
 
-The `logs/<series_name>/` directory must exist before submission:
+`submit.py` derives `count` and `series_name` from `base_config` + `sweep`,
+creates `logs/<series_name>/`, and calls:
 
 ```bash
-mkdir -p artifacts/exp1-weighted-rewards/logs/04-sasrec-sigmoid
+sbatch --array=0-<count-1> \
+  --output=logs/<series_name>/%A_%a.out \
+  --error=logs/<series_name>/%A_%a.err \
+  run_array.slurm
 ```
 
-`run_array.slurm` defaults to indices 0–14, one V100-class GPU, 8 CPUs, 32 GB,
-and 8 hours. The 8-hour limit leaves room for reward-cache construction and
-validation around the approximately five-hour training estimate.
-Override resources and concurrency on the command line; `%2` limits concurrent
-array elements:
+Changing only `sweep.json` changes the grid; the SLURM file and helper stay
+unchanged. Direct `sbatch` is possible, but then supply `--array` and output
+paths yourself. The launcher runs preflight before training, creates a unique
+tag from job/array IDs, resolves paths relative to its own directory, and
+propagates a non-zero Python exit code. SLURM logs are
+`logs/<series_name>/<job>_<array>.out` and `.err`.
 
-```bash
-sbatch --array=0-5%2 run_array.slurm
-sbatch --array=0-14%3 --mem=48G --time=10:00:00 run_array.slurm
-sbatch --array=7 run_array.slurm
-```
-
-The launcher runs preflight before training, creates a unique tag from the job
-and array IDs, sets the working directory, and propagates a non-zero Python
-exit code. SLURM logs are `logs/<series_name>/<job>_<array>.out` and `.err`; each
-array element has a separate log path under `logs/<series_name>/` including
-both IDs. If `series_name` is changed in `sweep.json`, update the matching
-SLURM output/error paths in `run_array.slurm` and `run_smoke.slurm` before
-submission.
-
-The job body itself contains no `sbatch` call; the user controls submissions
-and resources. The agent does not submit jobs.
+`run_array.slurm` as checked in requests one GPU, 8 CPUs, and 3 hours, and does
+not request memory; override resources only if your cluster requires it. The
+job body contains no `sbatch` call; the user controls submissions and
+resources. The agent does not submit jobs.
 
 ## Full-catalog fixed-history probe
 
 `run.py --mode probe --index <i>` runs the existing
 `scripts/gflow_full_catalog_one_prefix_probe.py` for the first training example
-(`task01.probe_example_index = 0`) with the run's actual mixed reward:
+(`task01.probe.example_index = 0`) with the run's actual mixed reward:
 1000 steps, evaluation every 100 steps, score/train chunks of 32, and the
 selected DB objective, using the start checkpoint. PrefixCE is not supported by
 the standalone probe script. Outputs go to `runs/<series_name>/<run_id>/<tag>/probe/`.
@@ -261,20 +296,22 @@ never removed.
 
 ## Reproducibility
 
-Regenerate configs with:
+Do not regenerate the base config or grid from another script. Edit the
+data files directly: fixed base values in `base_config.json`, fixed overrides
+and grid axes in `sweep.json`. Check the expanded grid with
+`python run.py --mode list` and lock a new series by running validation/training
+(or a probe) with its new `series_name`.
 
-```bash
-python build_grid.py
-```
-
-Then record hashes of the package before copying it to the cluster:
+Record hashes of the package before copying it to the cluster:
 
 ```bash
 find . -type f -not -path './runs/*' -not -path './logs/*' \
-  -not -path './__pycache__/*' -not -name 'SHA256SUMS' -print0 \
+  -not -path '*/__pycache__/*' -not -path './.pytest_cache/*' \
+  -not -name 'SHA256SUMS' -print0 \
   | sort -z | xargs -0 sha256sum > SHA256SUMS
 ```
 
 The run-level `provenance.json` records the git commit and hashes of the
-actual copied scripts and inputs for each launch. Generated `runs/` and `logs/`
-directories are ignored by git; the package definitions can be versioned.
+actual copied scripts and inputs for each launch, plus base/sweep/config
+hashes. Generated `runs/` and `logs/` directories are ignored by git; the
+package definitions can be versioned.
