@@ -6,8 +6,7 @@
 #SBATCH --cpus-per-task=8
 #SBATCH --gpus=1
 #SBATCH --constraint="type_a|type_b|type_c"
-#SBATCH --time=08:00:00
-#SBATCH --mem=64G
+#SBATCH --time=00:30:00
 #SBATCH --output=artifacts/mogfn-fixed-repro/logs/test_fixed_%A_%a.out
 #SBATCH --error=artifacts/mogfn-fixed-repro/logs/test_fixed_%A_%a.err
 
@@ -30,7 +29,7 @@ cd "$REPO_ROOT"
 
 INDEX="${SLURM_ARRAY_TASK_ID:?}"
 OMEGA="$(sed -n "$((INDEX + 1))p" "$PACKAGE_DIR/weights.txt")"
-TRAINING="fixed/omega-$OMEGA"
+TRAINING="$ROOT/fixed/omega-$OMEGA"
 PYTHON="${PYTHON_BIN:-python}"
 
 OUTPUT="$ROOT/test-fixed/omega-$OMEGA"
