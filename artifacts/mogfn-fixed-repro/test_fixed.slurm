@@ -18,39 +18,30 @@
 # DB checkpoint for seed 42, and performs the historical 20-beam test generation.
 set -euo pipefail
 
-OUTER_ROOT="${FLOWREC_ROOT:-${SLURM_SUBMIT_DIR:-$PWD}}"
-SCRIPT_DIR="$OUTER_ROOT/artifacts/mogfn-fixed-repro"
-CLONE="$OUTER_ROOT/mogfn/flowrec"
-ROOT="${MOGFN_ROOT:-$CLONE/artifacts/beauty}"
-INDEX="${SLURM_ARRAY_TASK_ID:?}"
-OMEGA="$(sed -n "$((INDEX + 1))p" "$SCRIPT_DIR/weights.txt")"
-if [[ -z "$OMEGA" ]]; then
-    echo "No weight at index $INDEX in $SCRIPT_DIR/weights.txt" >&2
-    exit 2
-fi
-TRAINING="fixed/omega-$OMEGA"
-if [[ ! -f "$ROOT/$TRAINING/config.json" ]]; then
-    echo "Training output not found: $ROOT/$TRAINING/config.json" >&2
-    exit 2
-fi
+module purge
+module load python/miniconda
+conda activate .venv
 
-if [[ -n "${PYTHON_BIN:-}" ]]; then
-    PYTHON="$PYTHON_BIN"
-elif [[ -x "$OUTER_ROOT/.venv/bin/python" ]]; then
-    PYTHON="$OUTER_ROOT/.venv/bin/python"
-elif [[ -x "$CLONE/.venv/bin/python" ]]; then
-    PYTHON="$CLONE/.venv/bin/python"
-else
-    PYTHON="python3"
-fi
+PACKAGE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$PACKAGE_DIR/../.." && pwd)"
+CLONE="$REPO_ROOT/mogfn/flowrec"
+ROOT="$CLONE/artifacts/beauty"
+cd "$REPO_ROOT"
+
+INDEX="${SLURM_ARRAY_TASK_ID:?}"
+OMEGA="$(sed -n "$((INDEX + 1))p" "$PACKAGE_DIR/weights.txt")"
+TRAINING="fixed/omega-$OMEGA"
+PYTHON="${PYTHON_BIN:-python}"
 
 OUTPUT="$ROOT/test-fixed/omega-$OMEGA"
 mkdir -p "$OUTPUT"
 cd "$CLONE"
 echo "host=$(hostname) job=${SLURM_JOB_ID} array_index=${INDEX} omega=${OMEGA}"
+echo "repo=$REPO_ROOT"
+echo "python=$(command -v "$PYTHON")"
 echo "root=$ROOT training=$TRAINING output=$OUTPUT"
 echo "start=$(date -Is)"
-"$PYTHON" "$SCRIPT_DIR/test_fixed_one.py" \
+"$PYTHON" "$PACKAGE_DIR/test_fixed_one.py" \
     --base "$ROOT" \
     --root "$ROOT" \
     --training "$TRAINING" \
