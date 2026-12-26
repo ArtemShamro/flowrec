@@ -21,8 +21,8 @@ module purge
 module load python/miniconda
 conda activate .venv
 
-PACKAGE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "$PACKAGE_DIR/../.." && pwd)"
+REPO_ROOT="${SLURM_SUBMIT_DIR:-$PWD}"
+PACKAGE_DIR="$REPO_ROOT/artifacts/mogfn-fixed-repro"
 CLONE="$REPO_ROOT/mogfn/flowrec"
 ROOT="$CLONE/artifacts/beauty"
 cd "$REPO_ROOT"
