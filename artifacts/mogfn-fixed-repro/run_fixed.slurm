@@ -1,6 +1,6 @@
 #!/bin/bash
-#SBATCH --job-name=mogfn-fixed
-#SBATCH --array=0-4
+#SBATCH --job-name=mogfn-fixed-db42
+#SBATCH --array=0-2
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=8
@@ -14,9 +14,8 @@
 # Submit from the repository root after `mkdir -p artifacts/mogfn-fixed-repro/logs`:
 #   sbatch artifacts/mogfn-fixed-repro/run_fixed.slurm
 #
-# Five independent fixed-weight TIGER runs, one per omega.  Each invocation
-# trains DB and PrefixCE for seeds 42/43/44 because classic_full.py owns the
-# full protocol.  The graph for this reproduction uses the DB cell.
+# Three independent fixed-weight TIGER runs, one per omega. Each invocation
+# uses Danil's code with only the DB cell and seed 42.
 set -euo pipefail
 
 OUTER_ROOT="${FLOWREC_ROOT:-${SLURM_SUBMIT_DIR:-$PWD}}"
@@ -51,7 +50,7 @@ cd "$CLONE"
 echo "host=$(hostname) job=${SLURM_JOB_ID} array_index=${INDEX} omega=${OMEGA}"
 echo "root=$ROOT output=$OUTPUT"
 echo "start=$(date -Is)"
-"$PYTHON" -m scripts.beauty_conditional.classic_full \
+"$PYTHON" "$SCRIPT_DIR/run_fixed_one.py" \
     "@$SCRIPT_DIR/fixed_base.args" \
     --fixed-omega "$OMEGA" \
     --root "$ROOT" \

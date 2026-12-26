@@ -63,7 +63,7 @@ def main() -> int:
                     (row['coverage10_mean'], row['ndcg10_mean']),
                     xytext=(5, 5), textcoords='offset points', fontsize=9)
     ax.set(
-        title='DB — Fixed ω\nBeauty 2014 / Test / Beam 20 / 3 seeds',
+        title='DB — Fixed ω\nBeauty 2014 / Test / Beam 20 / seed 42',
         xlabel='Coverage@10', ylabel='NDCG@10',
     )
     ax.grid(True, alpha=0.25)

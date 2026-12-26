@@ -1,6 +1,6 @@
 #!/bin/bash
 #SBATCH --job-name=mogfn-fixed-test
-#SBATCH --array=0-4
+#SBATCH --array=0-2
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=8
@@ -15,7 +15,7 @@
 #   sbatch artifacts/mogfn-fixed-repro/test_fixed.slurm
 #
 # Each job verifies the completed training directory, reloads the selected
-# checkpoints, and performs the historical 20-beam test generation.
+# DB checkpoint for seed 42, and performs the historical 20-beam test generation.
 set -euo pipefail
 
 OUTER_ROOT="${FLOWREC_ROOT:-${SLURM_SUBMIT_DIR:-$PWD}}"
@@ -50,7 +50,7 @@ cd "$CLONE"
 echo "host=$(hostname) job=${SLURM_JOB_ID} array_index=${INDEX} omega=${OMEGA}"
 echo "root=$ROOT training=$TRAINING output=$OUTPUT"
 echo "start=$(date -Is)"
-"$PYTHON" -m scripts.beauty_conditional.pareto_test \
+"$PYTHON" "$SCRIPT_DIR/test_fixed_one.py" \
     --base "$ROOT" \
     --root "$ROOT" \
     --training "$TRAINING" \
